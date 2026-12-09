@@ -9,7 +9,7 @@ also merges in allocations from Proxmox's built-in SDN IPAM.
 
 ![All Interfaces view](docs/screenshot.png)
 
-*Screenshot uses sample data, with Show Docker/K8s/vEth ticked to show container and pod addresses (172.x). Also visible: SDN IPAM records (a gateway, a reservation, an IPAM/guest mismatch in orange), a duplicate IP in red, and interfaces with no address.*
+*Screenshot uses sample data. The view sits in the Datacenter menu right below the SDN section (highlighted on the left). Show Docker/K8s/vEth is ticked to show container and pod addresses (172.x). Also visible: SDN IPAM records (a gateway, a reservation, an IPAM/guest mismatch in orange), a duplicate IP in red, and explanatory labels where a value is missing.*
 
 ## Why
 
