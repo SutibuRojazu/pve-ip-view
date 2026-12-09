@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.2';
+    const VERSION = '1.1.3';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -262,8 +262,7 @@
                 {
                     header: gettext('Name'),
                     dataIndex: 'name',
-                    flex: 1,
-                    minWidth: 140,
+                    width: 200,
                     renderer: (v, meta, rec) => {
                         if (rec.get('warn')) {
                             meta.tdAttr = `data-qtip="${enc(rec.get('warn'))}"`;
@@ -342,7 +341,8 @@
                 {
                     header: gettext('Source'),
                     dataIndex: 'sources',
-                    width: 150,
+                    flex: 1,
+                    minWidth: 150,
                     renderer: (v, meta, rec) => {
                         if (rec.get('note') && (rec.get('ipv4') || []).length) {
                             meta.tdAttr = `data-qtip="${enc(rec.get('note'))}"`;

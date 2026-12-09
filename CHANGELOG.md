@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3
+
+- Name column now defaults to a fixed 200 px instead of stretching across
+  the spare width; the Source column takes up the remaining space.
+
 ## 1.1.2
 
 - Heading and dimmed text (notes, VLAN tags, interface labels) are now
