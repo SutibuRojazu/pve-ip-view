@@ -195,7 +195,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.10
+VER=1.1.11
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
@@ -294,10 +294,14 @@ restarts `pveproxy`.
   - **Mismatch checks need a reporting guest.** A guest that can't report its
     own addresses (no agent) can't be checked against its IPAM allocation; it
     simply shows the allocated address.
-- **Container-runtime interfaces are detected by name** (docker, veth, cni,
-  flannel, cali, cilium, kube-*, etc.). An unusual name lands in its own row
-  instead of the Docker/K8s/vEth column. Those addresses are also excluded
-  from duplicate detection, since pod ranges overlap by design.
+- **Container-runtime interfaces are detected heuristically**: by name
+  (docker, br-, veth, cni, flannel, cali, cilium, kube-*, Security Onion's
+  sobridge, etc.) or because their MAC is randomly generated (locally
+  administered) and not in the VM's Proxmox config, which is how Docker
+  bridges and veth pairs get their MACs whatever they're called. A real NIC
+  whose MAC was changed inside the guest to a random one would be put in the
+  Docker/K8s/vEth column too. Those addresses are excluded from duplicate
+  detection, since pod and Docker ranges overlap by design.
 - **Polling is client-side**: each open browser tab makes its own requests
   (about one per running guest per refresh, at most 8 in parallel, plus one
   IPAM request). For very large clusters, use a longer refresh interval.

@@ -17,9 +17,9 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.10';
+    const VERSION = '1.1.11';
     const VIRTUAL_IFACE_RE =
-        /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
+        /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy|sobridge)/;
     const CONFIG_TTL_MS = 60000;
     const MAX_PARALLEL = 8;
     const SETTINGS_KEY = 'pve-ip-view-v2';
@@ -54,6 +54,10 @@
     const isLinkLocal = (ip) => /^fe80:/i.test(ip) || /^169\.254\./.test(ip);
     const isLoopback = (ip) => ip === '::1' || /^127\./.test(ip);
     const isNullMac = (mac) => !mac || /^0{1,2}(:0{1,2}){5}$/.test(mac);
+    // Locally administered (randomly generated) MAC: bit 1 of the first octet.
+    // Docker/Podman bridges, veth pairs and CNI interfaces use these; Proxmox
+    // NICs (BC:24:11) and physical/passthrough NICs use vendor (global) MACs.
+    const isLocalMac = (mac) => /^[0-9a-f]{2}:/i.test(mac || '') && (parseInt(mac.slice(0, 2), 16) & 0x02) !== 0;
 
     // Sortable key for IPv4/IPv6 so address columns sort numerically.
     function ipSortKey(ip) {
@@ -695,7 +699,7 @@
                         if (!nic && (isNullMac(f.mac) || f.iface === 'lo')) {
                             continue;
                         }
-                        if (!nic && VIRTUAL_IFACE_RE.test(f.iface || '')) {
+                        if (!nic && (VIRTUAL_IFACE_RE.test(f.iface || '') || isLocalMac(f.mac))) {
                             addrs.forEach((a) => virt.push({ ...a, iface: f.iface }));
                             continue;
                         }

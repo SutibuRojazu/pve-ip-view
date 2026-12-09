@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.11
+
+- Fix: Docker bridges with custom names (e.g. Security Onion's `sobridge`)
+  were listed as their own interface with a Docker IP in the IPv4 column.
+  Interfaces whose MAC isn't in the VM's Proxmox config and is randomly
+  generated (locally administered) now go to the Docker/K8s/vEth column,
+  whatever they're named. `sobridge` was also added to the name list.
+
 ## 1.1.10
 
 - The **Docker/K8s/vEth** column header has a tooltip explaining what it
