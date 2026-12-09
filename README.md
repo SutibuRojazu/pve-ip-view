@@ -282,17 +282,18 @@ restarts `pveproxy`.
   firewalls) show MAC and bridge but no address, unless they're on an SDN VNet
   with PVE IPAM. A future version could match MACs against the host's
   ARP/neighbor table to fill these in.
-- **SDN IPAM: only the built-in `pve` IPAM is read.** Proxmox's API rejects
-  this request for NetBox and phpIPAM. Supporting those would mean the
-  browser querying them directly with their own API credentials.
-- **SDN IPAM: only zones with DHCP enabled.** Proxmox's API leaves out IPAM
-  records for zones without DHCP, even if addresses were allocated there.
-- **SDN IPAM: permission gaps are silent.** Records for VNets where you lack
-  `SDN.Audit` are left out without an error, so an under-privileged user sees
-  fewer reservations and gets no mismatch warnings for those VNets.
-- **SDN IPAM mismatch checks need a reporting guest.** A guest that can't
-  report its own addresses (no agent) can't be checked against its IPAM
-  allocation; it simply shows the allocated address.
+- **SDN IPAM:**
+  - **Only the built-in `pve` IPAM is read.** Proxmox's API rejects this
+    request for NetBox and phpIPAM. Supporting those would mean the browser
+    querying them directly with their own API credentials.
+  - **Only zones with DHCP enabled.** Proxmox's API leaves out IPAM records
+    for zones without DHCP, even if addresses were allocated there.
+  - **Permission gaps are silent.** Records for VNets where you lack
+    `SDN.Audit` are left out without an error, so an under-privileged user
+    sees fewer reservations and gets no mismatch warnings for those VNets.
+  - **Mismatch checks need a reporting guest.** A guest that can't report its
+    own addresses (no agent) can't be checked against its IPAM allocation; it
+    simply shows the allocated address.
 - **Container-runtime interfaces are detected by name** (docker, veth, cni,
   flannel, cali, cilium, kube-*, etc.). An unusual name lands in its own row
   instead of the Docker/K8s/vEth column. Those addresses are also excluded
