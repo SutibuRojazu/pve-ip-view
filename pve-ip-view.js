@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.7';
+    const VERSION = '1.1.8';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -79,6 +79,7 @@
         fields: [
             'key', 'kind', 'vmid', 'name', 'type', 'node', 'status', 'iface', 'mac',
             'bridge', 'vlan', 'note', 'warn', 'sources', 'reportedBy',
+            { name: 'stale', type: 'boolean' },
             { name: 'reported', type: 'boolean' },
             { name: 'ipv4', type: 'auto' },
             { name: 'ipv6', type: 'auto' },
@@ -360,7 +361,35 @@
                         }
                     },
                 },
-                { header: gettext('Interface'), dataIndex: 'iface', width: 95, renderer: enc },
+                {
+                    header: gettext('Interface'),
+                    dataIndex: 'iface',
+                    width: 125,
+                    renderer: (v, meta, rec) => {
+                        if (v) {
+                            return enc(v);
+                        }
+                        // Rows that aren't a guest NIC get a label instead of a blank.
+                        let label;
+                        let tip;
+                        if (rec.get('kind') === 'gateway') {
+                            label = gettext('SDN gateway');
+                            tip = gettext('Gateway address of an SDN subnet; it lives on the VNet, not on a guest NIC.');
+                        } else if (rec.get('kind') === 'reserved') {
+                            label = gettext('IPAM reservation');
+                            tip = gettext('SDN IPAM entry not attached to any existing guest.');
+                        } else if (rec.get('stale')) {
+                            label = gettext('No matching NIC');
+                            tip = gettext('SDN IPAM recorded a MAC that none of this guest\'s NICs has anymore.');
+                        } else {
+                            label = gettext('No NICs configured');
+                        }
+                        if (tip) {
+                            meta.tdAttr = `data-qtip="${enc(tip)}"`;
+                        }
+                        return `<span style="opacity:0.6;font-style:italic">${enc(label)}</span>`;
+                    },
+                },
                 {
                     header: 'MAC',
                     dataIndex: 'mac',
@@ -741,6 +770,7 @@
                         ipv4: fam === 'ipv4' ? [ipamAddr] : [],
                         ipv6: fam === 'ipv6' ? [ipamAddr] : [],
                         warn: gettext('Stale SDN IPAM entry: the guest has no NIC with this MAC'),
+                        stale: true,
                     });
                     continue;
                 }

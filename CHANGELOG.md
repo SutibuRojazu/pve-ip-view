@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.8
+
+- The Interface column labels rows that aren't a guest NIC instead of leaving
+  them blank: **SDN gateway**, **IPAM reservation**, **No matching NIC**
+  (stale IPAM entry) and **No NICs configured**, each with a tooltip.
+
 ## 1.1.7
 
 - Interfaces the guest reports with no address now say **None assigned**
