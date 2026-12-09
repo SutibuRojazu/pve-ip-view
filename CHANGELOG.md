@@ -1,0 +1,19 @@
+# Changelog
+
+## 1.1.0
+
+- One row per guest network interface, with separate **IPv4**, **IPv6** and
+  **docker/k8s/veth** columns (IPv6 addresses no longer get their own rows).
+- **Hide IPv6** and **Hide docker/k8s/veth** now hide their columns, and are
+  on by default.
+- SDN IPAM integration (built-in PVE IPAM): fills in addresses for agent-less
+  and stopped SDN guests, flags allocations the guest isn't using, flags stale
+  entries, and lists gateways and reservations.
+- Source column lists every source for a row (`guest-agent`, `lxc`, `config`,
+  `sdn-ipam`).
+- `install.sh --check` reports guest agent status per VM.
+
+## 1.0.0
+
+- Initial release: Datacenter → IP Addresses with auto-refresh, duplicate
+  detection, search and filters.

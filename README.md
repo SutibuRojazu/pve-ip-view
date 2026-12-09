@@ -2,37 +2,54 @@
 
 A live **IP Addresses** view for the Proxmox VE web interface. It adds
 **Datacenter → IP Addresses**, a table of every guest's IP addresses that
-updates on its own as VMs and containers start, stop or change address.
+updates on its own as VMs and containers start, stop or change address. It
+also merges in allocations from Proxmox's built-in SDN IPAM.
 
 ![IP Addresses view](docs/screenshot.png)
 
-*Screenshot uses sample data.*
+*Screenshot uses sample data, including SDN IPAM records: a gateway, a reservation, an IPAM/guest mismatch (orange) and a duplicate IP (red).*
 
 ## Why
 
 The built-in **Datacenter → SDN → IPAM** view only lists guests attached to
 SDN VNets with DHCP. Guests on ordinary Linux bridges (`vmbr0` and so on),
 which is how most clusters are set up, never show up there. pve-ip-view asks
-each guest directly instead, so it covers every VM and container no matter how
-it's networked.
+each guest directly, so it covers every VM and container no matter how it's
+networked. Where SDN IPAM is in use, its records fill the gaps and are checked
+against what guests actually report.
 
 ## Features
 
-- One row per address: VMID, name, type (VM/CT), node, IP/prefix, family,
-  interface, MAC, bridge and VLAN tag, and data source.
-- Auto-refresh every 3, 5, 10, 30 or 60 seconds, or off. A manual refresh button
-  is also available. Polling pauses while the view isn't on screen.
-- Flags **duplicate IPs** (the same address on more than one running guest) in red.
-- Searches by IP, name, MAC, VMID, node, interface or bridge.
-- Toggles for IPv6, link-local addresses, stopped guests, and hiding
-  container-runtime interfaces (docker, veth, cni, flannel, calico, cilium,
-  kube-*). Hiding is on by default, so Kubernetes nodes don't list hundreds of
-  pod addresses.
-- Stopped containers show their statically configured addresses (with
-  *Show stopped*).
+- **One row per guest network interface**, with separate **IPv4**, **IPv6** and
+  **docker/k8s/veth** address columns. An interface with several addresses
+  lists them all in the same cell.
+- **Hide IPv6** (on by default) hides the IPv6 column.
+- **Hide docker/k8s/veth** (on by default) hides the column of
+  container-runtime and pod addresses (docker, veth, cni, flannel, calico,
+  cilium, kube-* interfaces), so Kubernetes nodes don't bury their real
+  addresses.
+- **Link-local** shows `fe80::` / `169.254.x.x` addresses (off by default).
+- **Show stopped** includes stopped guests, with any statically configured
+  container addresses and SDN IPAM reservations.
+- Auto-refresh every 3, 5, 10, 30 or 60 seconds, or off. A manual refresh
+  button is also available. Polling pauses while the view isn't on screen.
+- Flags **duplicate IPs** (the same address on more than one running guest or
+  gateway) in red.
+- **SDN IPAM integration** (built-in PVE IPAM):
+  - fills in addresses for SDN guests that can't report their own (no guest
+    agent, or stopped);
+  - flags, in orange, an IPAM allocation the guest isn't actually using (for
+    example a static IP that bypassed SDN DHCP);
+  - flags **stale IPAM entries** whose MAC no longer matches any of the
+    guest's NICs, or whose guest no longer exists;
+  - lists **SDN gateways** and **reservations** that don't belong to a guest.
+- The **Source** column shows where each row's addresses came from:
+  `guest-agent`, `lxc`, `config` and/or `sdn-ipam`.
+- Searches by IP, name, MAC, VMID, node, interface, bridge/VNet or source.
+  Hidden columns are left out of the search.
 - Guests that can't report an address say why: *No guest agent configured*,
   *Guest agent not running*, or *No permission for guest agent*.
-- Double-click a row to jump to that guest.
+- Double-click a guest row to jump to that guest.
 - Settings are remembered in your browser.
 
 ## How it works
@@ -47,6 +64,7 @@ standard Proxmox API with your existing login session:
 | NIC config (MAC, bridge, VLAN) | `GET /nodes/{node}/{qemu,lxc}/{vmid}/config` (cached for 60 s) |
 | VM addresses | `GET /nodes/{node}/qemu/{vmid}/agent/network-get-interfaces` |
 | Container addresses | `GET /nodes/{node}/lxc/{vmid}/interfaces` |
+| SDN IPAM allocations | `GET /cluster/sdn/ipams/pve/status` (silently empty if SDN/IPAM isn't in use) |
 
 Because it uses your session, normal Proxmox permissions apply: users only see
 the guests they're allowed to see.
@@ -105,15 +123,33 @@ images) still appear in the list with their MAC and bridge, but no address.
 
 Nothing is needed. Container addresses come straight from the host.
 
+### SDN IPAM (optional)
+
+SDN data is optional; without it, everything else works as described. For
+IPAM records to appear:
+
+- The zone must use the **built-in `pve` IPAM**. NetBox and phpIPAM are not
+  read (see [Limitations](#limitations)).
+- **DHCP must be enabled on the zone.** Proxmox only lists IPAM records for
+  zones with DHCP turned on, even if IPs were allocated in other zones.
+- The user needs **`SDN.Audit`** (or `SDN.Allocate`) on
+  `/sdn/zones/<zone>/<vnet>`. Records for VNets you can't audit are silently
+  left out.
+
+Records are matched to guests by MAC address, so agent-less guests on SDN
+VNets get their IPAM address without any guest-side software.
+
 ### User permissions
 
 | What | Privilege |
 | --- | --- |
 | See the menu entry and the guest list | `VM.Audit` |
 | See VM addresses from the guest agent | `VM.GuestAgent.Audit` (PVE 9), or `VM.Monitor` (PVE 8) |
+| See SDN IPAM records | `SDN.Audit` or `SDN.Allocate` on the VNet |
 
 `root@pam` and the built-in `Administrator`, `PVEAdmin`, `PVEAuditor`,
-`PVEVMAdmin` and `PVEVMUser` roles include both on PVE 9. A user without guest-agent permission sees *No permission for
+`PVEVMAdmin` and `PVEVMUser` roles include the VM privileges on PVE 9.
+`Administrator`, `PVEAdmin` and `PVEAuditor` also include `SDN.Audit`. A user without guest-agent permission sees *No permission for
 guest agent* for VMs.
 
 ### Browser
@@ -185,18 +221,39 @@ restarts `pveproxy`.
 | *No guest agent configured* | Enable the agent in the VM's options, then stop and start the VM. |
 | *Guest agent not running* | Install and start `qemu-guest-agent` inside the VM. Test from the host with `qm guest cmd <vmid> ping`. |
 | *No permission for guest agent* | Grant `VM.GuestAgent.Audit` (PVE 9) or `VM.Monitor` (PVE 8). |
-| A Kubernetes/Docker host shows few addresses | Working as intended: pod and bridge interfaces are hidden. Untick *Hide docker/k8s/veth* to see them. |
+| A Kubernetes/Docker host shows few addresses | Working as intended: pod and bridge addresses are in the hidden *docker/k8s/veth* column. Untick *Hide docker/k8s/veth* to show it. |
+| No IPv6 addresses | The IPv6 column is hidden by default. Untick *Hide IPv6*. |
+| Orange address with a warning icon | SDN IPAM allocated that address to this NIC, but the guest reports a different one. Usually a static IP configured inside the guest; either switch the guest to DHCP or correct the IPAM entry. |
+| Orange icon next to a guest's name, on a row with no interface | Stale SDN IPAM entry: the guest no longer has a NIC with the recorded MAC (NIC removed or MAC changed). Delete the entry in *SDN → IPAM*. |
+| *IPAM* row with a warning | IPAM entry for a VMID that no longer exists. Delete it in *SDN → IPAM*. |
+| No SDN data at all | The zone must use the `pve` IPAM with DHCP enabled, and you need `SDN.Audit` on the VNet. |
 | A duplicate is flagged on a cluster or floating IP | A shared address (keepalived, kube-vip, etc.) may legitimately move between guests. The flag is informational. |
 | Red error text in the summary bar | The guest list request failed. Usually the login session expired; reload the page. |
 
 ## Limitations
 
-- Guests without a working guest agent (appliances, some BSDs and firewalls)
-  show MAC and bridge but no address. A future version could match MACs
-  against the host's ARP/neighbor table to fill these in.
-- Polling is client-side: each open browser tab makes its own requests (about
-  one per running guest per refresh, at most 8 in parallel). For very large
-  clusters, use a longer refresh interval.
+- **Guests without a working guest agent** (appliances, some BSDs and
+  firewalls) show MAC and bridge but no address, unless they're on an SDN VNet
+  with PVE IPAM. A future version could match MACs against the host's
+  ARP/neighbor table to fill these in.
+- **SDN IPAM: only the built-in `pve` IPAM is read.** Proxmox's API rejects
+  this request for NetBox and phpIPAM. Supporting those would mean the
+  browser querying them directly with their own API credentials.
+- **SDN IPAM: only zones with DHCP enabled.** Proxmox's API leaves out IPAM
+  records for zones without DHCP, even if addresses were allocated there.
+- **SDN IPAM: permission gaps are silent.** Records for VNets where you lack
+  `SDN.Audit` are left out without an error, so an under-privileged user sees
+  fewer reservations and gets no mismatch warnings for those VNets.
+- **SDN IPAM mismatch checks need a reporting guest.** A guest that can't
+  report its own addresses (no agent) can't be checked against its IPAM
+  allocation; it simply shows the allocated address.
+- **Container-runtime interfaces are detected by name** (docker, veth, cni,
+  flannel, cali, cilium, kube-*, etc.). An unusual name lands in its own row
+  instead of the docker/k8s/veth column. Those addresses are also excluded
+  from duplicate detection, since pod ranges overlap by design.
+- **Polling is client-side**: each open browser tab makes its own requests
+  (about one per running guest per refresh, at most 8 in parallel, plus one
+  IPAM request). For very large clusters, use a longer refresh interval.
 - This is an unofficial add-on. Proxmox doesn't support modifications to its
   web interface; uninstall it before asking Proxmox for help with UI problems.
 

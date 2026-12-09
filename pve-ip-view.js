@@ -1,20 +1,28 @@
 /*
  * pve-ip-view: live "IP Addresses" panel for the Proxmox VE web UI.
  *
- * Adds Datacenter -> IP Addresses, a grid of every guest's IP addresses that
- * refreshes on a timer. VM addresses come from the QEMU guest agent; container
- * addresses come from the LXC interfaces endpoint. All calls go through the
- * logged-in user's own API session, so normal PVE permissions apply.
+ * Adds Datacenter -> IP Addresses: one row per guest network interface, with
+ * IPv4, IPv6 and container-runtime (docker/k8s/veth) addresses in separate
+ * columns, refreshed on a timer.
  *
- * Unofficial add-on: Proxmox has no UI plugin API. Installed by install.sh.
+ * Sources:
+ *   - VMs: QEMU guest agent (network-get-interfaces)
+ *   - Containers: LXC interfaces endpoint
+ *   - SDN: built-in PVE IPAM allocations (/cluster/sdn/ipams/pve/status),
+ *     used to fill in agent-less/stopped SDN guests, flag guests whose reported
+ *     address differs from their IPAM allocation, and list gateways/reservations.
+ *
+ * All calls use the logged-in user's API session, so normal PVE permissions
+ * apply. Unofficial add-on: Proxmox has no UI plugin API. Installed by install.sh.
  */
 (function () {
-
     const ITEM_ID = 'ipaddresses';
+    const VERSION = '1.1.0';
     const VIRTUAL_IFACE_RE =
-        /^(lo|docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
+        /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
     const MAX_PARALLEL = 8;
+    const SETTINGS_KEY = 'pve-ip-view-v2';
 
     const api = (url, method = 'GET') =>
         Proxmox.Async.api2({ url, method }).then((r) => r?.result?.data);
@@ -39,14 +47,15 @@
         if (pfx === undefined && prefix !== undefined && prefix !== null) {
             pfx = String(prefix);
         }
-        const family = ip.includes(':') ? 'IPv6' : 'IPv4';
-        return { ip, prefix: pfx, family, cidr: pfx !== undefined ? `${ip}/${pfx}` : ip };
+        const family = ip.includes(':') ? 6 : 4;
+        return { ip, family, cidr: pfx !== undefined ? `${ip}/${pfx}` : ip };
     }
 
     const isLinkLocal = (ip) => /^fe80:/i.test(ip) || /^169\.254\./.test(ip);
     const isLoopback = (ip) => ip === '::1' || /^127\./.test(ip);
+    const isNullMac = (mac) => !mac || /^0{1,2}(:0{1,2}){5}$/.test(mac);
 
-    // Sortable key for IPv4/IPv6 so the IP column sorts numerically.
+    // Sortable key for IPv4/IPv6 so address columns sort numerically.
     function ipSortKey(ip) {
         if (!ip) {
             return 'z';
@@ -56,19 +65,25 @@
         }
         let [head, tail] = ip.split('::');
         let h = head ? head.split(':') : [];
-        let t = tail !== undefined && tail ? tail.split(':') : [];
-        let fill = tail !== undefined ? new Array(8 - h.length - t.length).fill('0') : [];
+        let t = tail ? tail.split(':') : [];
+        let fill = tail !== undefined ? new Array(Math.max(0, 8 - h.length - t.length)).fill('0') : [];
         return '6' + [...h, ...fill, ...t].map((g) => g.padStart(4, '0')).join(':').toLowerCase();
     }
+
+    const firstKey = (list) => ipSortKey((list || [])[0]?.ip);
+    const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
     Ext.define('PVEIPView.Model', {
         extend: 'Ext.data.Model',
         idProperty: 'key',
         fields: [
-            'key', 'vmid', 'name', 'type', 'node', 'status', 'iface', 'mac', 'bridge',
-            'vlan', 'ip', 'prefix', 'cidr', 'family', 'source', 'note',
-            { name: 'dup', type: 'boolean' },
-            { name: 'ipsort', calculate: (d) => ipSortKey(d.ip) },
+            'key', 'kind', 'vmid', 'name', 'type', 'node', 'status', 'iface', 'mac',
+            'bridge', 'vlan', 'note', 'warn', 'sources',
+            { name: 'ipv4', type: 'auto' },
+            { name: 'ipv6', type: 'auto' },
+            { name: 'virt', type: 'auto' },
+            { name: 'sort4', calculate: (d) => firstKey(d.ipv4) },
+            { name: 'sort6', calculate: (d) => firstKey(d.ipv6) },
         ],
     });
 
@@ -76,39 +91,37 @@
         extend: 'Ext.grid.Panel',
         xtype: 'pveIpAddressView',
 
-        stateful: true,
-        stateId: 'grid-pve-ip-view',
         emptyText: gettext('No guests found'),
         viewConfig: {
             stripeRows: true,
-            getRowClass: (rec) => (rec.get('status') !== 'running' ? 'pve-ipview-stopped' : ''),
-        },
-
-        settings: {
-            interval: 5,
-            showIPv6: true,
-            showLinkLocal: false,
-            showStopped: false,
-            hideVirtual: true,
+            getRowClass: (rec) =>
+                rec.get('kind') === 'guest' && rec.get('status') !== 'running' ? 'pve-ipview-stopped' : '',
         },
 
         initComponent: function () {
             const me = this;
+            me.settings = {
+                interval: 5,
+                hideIPv6: true,
+                hideVirtual: true,
+                showLinkLocal: false,
+                showStopped: false,
+            };
             me.configCache = {}; // `${node}/${type}/${vmid}` -> { at, data }
-            me.lastStatus = {}; // key -> status, to refresh config on transitions
+            me.lastStatus = {}; // `${type}/${vmid}` -> status, to refresh config on transitions
 
             try {
-                Object.assign(me.settings, JSON.parse(localStorage.getItem('pve-ip-view') || '{}'));
+                Object.assign(me.settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
             } catch (_e) {
                 // storage unavailable: keep defaults
             }
 
             me.store = Ext.create('Ext.data.Store', {
                 model: 'PVEIPView.Model',
-                sorters: [{ property: 'vmid', direction: 'ASC' }, { property: 'ipsort' }],
+                sorters: [{ property: 'vmid', direction: 'ASC' }, { property: 'iface' }],
             });
 
-            const toggle = (key, label) => ({
+            const toggle = (key, label, onChange) => ({
                 xtype: 'checkbox',
                 boxLabel: label,
                 checked: me.settings[key],
@@ -117,6 +130,9 @@
                     change: (_cb, value) => {
                         me.settings[key] = value;
                         me.saveSettings();
+                        if (onChange) {
+                            onChange(value);
+                        }
                         me.applyRows();
                     },
                 },
@@ -127,7 +143,7 @@
                     xtype: 'textfield',
                     itemId: 'search',
                     emptyText: gettext('Search IP, name, MAC, VMID...'),
-                    width: 240,
+                    width: 230,
                     triggers: {
                         clear: {
                             cls: 'pmx-clear-trigger',
@@ -138,9 +154,9 @@
                         change: { fn: () => me.applyFilter(), buffer: 200 },
                     },
                 },
-                toggle('showIPv6', 'IPv6'),
+                toggle('hideIPv6', gettext('Hide IPv6'), (v) => me.down('#colIPv6').setHidden(v)),
+                toggle('hideVirtual', gettext('Hide docker/k8s/veth'), (v) => me.down('#colVirt').setHidden(v)),
                 toggle('showLinkLocal', gettext('Link-local')),
-                toggle('hideVirtual', gettext('Hide docker/k8s/veth')),
                 toggle('showStopped', gettext('Show stopped')),
                 '->',
                 { xtype: 'tbtext', itemId: 'summary', text: '' },
@@ -171,13 +187,49 @@
             ];
 
             const enc = (v) => Ext.htmlEncode(v ?? '');
+            const addrCell = (field) => (list, meta, rec) => {
+                const shown = me.visibleAddrs(list);
+                if (!shown.length) {
+                    if (field === 'ipv4' && rec.get('note')) {
+                        return `<span class="faded">${enc(rec.get('note'))}</span>`;
+                    }
+                    return '';
+                }
+                const tips = [];
+                const html = shown.map((a) => {
+                    const label = field === 'virt' ? `${enc(a.cidr)} <span class="faded">(${enc(a.iface)})</span>` : enc(a.cidr);
+                    if (a.dup) {
+                        tips.push(`${a.ip}: ${gettext('used by more than one guest')}`);
+                        return `<span style="color:#c0392b;font-weight:bold"><i class="fa fa-exclamation-triangle"></i> ${label}</span>`;
+                    }
+                    if (a.mismatch) {
+                        tips.push(`${a.ip}: ${gettext('allocated in SDN IPAM but not reported by the guest')}`);
+                        return `<span style="color:#d68910;font-weight:bold"><i class="fa fa-exclamation-circle"></i> ${label}</span>`;
+                    }
+                    return `<span style="font-family:monospace">${label}</span>`;
+                });
+                if (tips.length) {
+                    meta.tdAttr = `data-qtip="${enc(tips.join('<br>'))}"`;
+                }
+                return html.join('<br>');
+            };
+            const addrSorter = (sortField) => (a, b) => cmp(a.get(sortField), b.get(sortField));
+
             me.columns = [
                 {
                     header: '',
                     dataIndex: 'status',
                     width: 38,
-                    sortable: true,
-                    renderer: (v, meta) => {
+                    renderer: (v, meta, rec) => {
+                        const kind = rec.get('kind');
+                        if (kind === 'gateway') {
+                            meta.tdAttr = 'data-qtip="SDN gateway"';
+                            return '<i class="fa fa-road"></i>';
+                        }
+                        if (kind === 'reserved') {
+                            meta.tdAttr = 'data-qtip="SDN IPAM reservation"';
+                            return '<i class="fa fa-bookmark-o"></i>';
+                        }
                         meta.tdAttr = `data-qtip="${enc(v)}"`;
                         return v === 'running'
                             ? '<i class="fa fa-play-circle good"></i>'
@@ -185,51 +237,84 @@
                     },
                 },
                 { header: 'ID', dataIndex: 'vmid', width: 70 },
-                { header: gettext('Name'), dataIndex: 'name', flex: 1, minWidth: 140, renderer: enc },
+                {
+                    header: gettext('Name'),
+                    dataIndex: 'name',
+                    flex: 1,
+                    minWidth: 140,
+                    renderer: (v, meta, rec) => {
+                        if (rec.get('warn')) {
+                            meta.tdAttr = `data-qtip="${enc(rec.get('warn'))}"`;
+                            return `${enc(v)} <i class="fa fa-exclamation-circle" style="color:#d68910"></i>`;
+                        }
+                        return enc(v);
+                    },
+                },
                 {
                     header: gettext('Type'),
                     dataIndex: 'type',
-                    width: 60,
-                    renderer: (v) =>
-                        v === 'lxc' ? '<i class="fa fa-cube"></i> CT' : '<i class="fa fa-desktop"></i> VM',
-                },
-                { header: gettext('Node'), dataIndex: 'node', width: 100, renderer: enc },
-                {
-                    header: gettext('IP Address'),
-                    dataIndex: 'cidr',
-                    width: 230,
-                    sorter: (a, b) => (a.get('ipsort') < b.get('ipsort') ? -1 : a.get('ipsort') > b.get('ipsort') ? 1 : 0),
-                    renderer: (v, meta, rec) => {
-                        if (!v) {
-                            return `<span class="faded">${enc(rec.get('note') || '-')}</span>`;
+                    width: 70,
+                    renderer: (v) => {
+                        switch (v) {
+                            case 'lxc':
+                                return '<i class="fa fa-cube"></i> CT';
+                            case 'qemu':
+                                return '<i class="fa fa-desktop"></i> VM';
+                            case 'gateway':
+                                return '<i class="fa fa-road"></i> GW';
+                            default:
+                                return '<i class="fa fa-bookmark-o"></i> IPAM';
                         }
-                        if (rec.get('dup')) {
-                            meta.tdAttr = `data-qtip="${gettext('Address is used by more than one guest')}"`;
-                            return `<span style="color:#c0392b;font-weight:bold"><i class="fa fa-exclamation-triangle"></i> ${enc(v)}</span>`;
-                        }
-                        return `<span style="font-family:monospace">${enc(v)}</span>`;
                     },
                 },
-                { header: gettext('Family'), dataIndex: 'family', width: 65 },
-                { header: gettext('Interface'), dataIndex: 'iface', width: 100, renderer: enc },
+                { header: gettext('Node'), dataIndex: 'node', width: 90, renderer: enc },
+                { header: gettext('Interface'), dataIndex: 'iface', width: 95, renderer: enc },
+                {
+                    header: 'IPv4',
+                    dataIndex: 'ipv4',
+                    width: 200,
+                    sorter: addrSorter('sort4'),
+                    renderer: addrCell('ipv4'),
+                },
+                {
+                    header: 'IPv6',
+                    itemId: 'colIPv6',
+                    dataIndex: 'ipv6',
+                    width: 280,
+                    hidden: me.settings.hideIPv6,
+                    hideable: false,
+                    sorter: addrSorter('sort6'),
+                    renderer: addrCell('ipv6'),
+                },
+                {
+                    header: 'docker/k8s/veth',
+                    itemId: 'colVirt',
+                    dataIndex: 'virt',
+                    width: 230,
+                    hidden: me.settings.hideVirtual,
+                    hideable: false,
+                    sortable: false,
+                    renderer: addrCell('virt'),
+                },
                 {
                     header: 'MAC',
                     dataIndex: 'mac',
-                    width: 165,
+                    width: 160,
                     renderer: (v) => `<span style="font-family:monospace">${enc(v)}</span>`,
                 },
                 {
-                    header: gettext('Bridge'),
+                    header: gettext('Bridge / VNet'),
                     dataIndex: 'bridge',
                     width: 140,
-                    renderer: (v, _m, rec) => enc(v) + (rec.get('vlan') ? ` <span class="faded">(VLAN ${enc(rec.get('vlan'))})</span>` : ''),
+                    renderer: (v, _m, rec) =>
+                        enc(v) + (rec.get('vlan') ? ` <span class="faded">(VLAN ${enc(rec.get('vlan'))})</span>` : ''),
                 },
                 {
                     header: gettext('Source'),
-                    dataIndex: 'source',
-                    width: 90,
+                    dataIndex: 'sources',
+                    width: 150,
                     renderer: (v, meta, rec) => {
-                        if (rec.get('note') && rec.get('cidr')) {
+                        if (rec.get('note') && (rec.get('ipv4') || []).length) {
                             meta.tdAttr = `data-qtip="${enc(rec.get('note'))}"`;
                         }
                         return enc(v);
@@ -239,7 +324,9 @@
 
             me.listeners = {
                 itemdblclick: (_view, rec) => {
-                    me.workspace?.selectById?.(`${rec.get('type')}/${rec.get('vmid')}`);
+                    if (rec.get('vmid') && (rec.get('type') === 'qemu' || rec.get('type') === 'lxc')) {
+                        me.workspace?.selectById?.(`${rec.get('type')}/${rec.get('vmid')}`);
+                    }
                 },
                 activate: () => me.schedule(0),
                 destroy: () => clearTimeout(me.timer),
@@ -252,10 +339,16 @@
 
         saveSettings: function () {
             try {
-                localStorage.setItem('pve-ip-view', JSON.stringify(this.settings));
+                localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
             } catch (_e) {
                 // ignore
             }
+        },
+
+        // Addresses of a cell after the link-local filter.
+        visibleAddrs: function (list) {
+            const s = this.settings;
+            return (list || []).filter((a) => s.showLinkLocal || !isLinkLocal(a.ip));
         },
 
         schedule: function (delayMs) {
@@ -307,9 +400,9 @@
             return data;
         },
 
-        // Configured NICs from the guest config, keyed by lower-case MAC.
+        // Configured NICs from the guest config, in netX order.
         configuredNics: function (type, conf) {
-            const nics = {};
+            const nics = [];
             for (const [key, value] of Object.entries(conf || {})) {
                 if (!/^net\d+$/.test(key)) {
                     continue;
@@ -318,24 +411,86 @@
                 if (!p) {
                     continue;
                 }
-                const mac = (type === 'lxc' ? p.hwaddr : p.macaddr || '').toLowerCase();
-                nics[mac || key] = {
+                nics.push({
                     key,
-                    mac,
-                    bridge: p.bridge,
-                    vlan: p.tag,
-                    name: type === 'lxc' ? p.name : key,
+                    mac: ((type === 'lxc' ? p.hwaddr : p.macaddr) || '').toLowerCase(),
+                    bridge: p.bridge || '',
+                    vlan: p.tag || '',
+                    name: type === 'lxc' ? p.name || key : key,
                     ip: p.ip,
                     ip6: p.ip6,
+                });
+            }
+            return nics.sort((a, b) => parseInt(a.key.slice(3), 10) - parseInt(b.key.slice(3), 10));
+        },
+
+        // Interfaces + addresses reported by the running guest, or a reason why not.
+        reported: async function (g, conf) {
+            if (g.status !== 'running') {
+                return { list: null, note: gettext('Stopped') };
+            }
+            if (g.type === 'lxc') {
+                try {
+                    const ifs = (await api(`/nodes/${g.node}/lxc/${g.vmid}/interfaces`)) || [];
+                    return {
+                        list: ifs.map((i) => {
+                            const addrs = [];
+                            for (const v of [i.inet, i.inet6]) {
+                                if (Array.isArray(v)) {
+                                    addrs.push(...v);
+                                } else if (v) {
+                                    addrs.push(...String(v).split(/[\s,]+/));
+                                }
+                            }
+                            return {
+                                iface: i.name,
+                                mac: (i.hwaddr || '').toLowerCase(),
+                                addrs: addrs.filter(Boolean).map((a) => splitCidr(a)),
+                            };
+                        }),
+                        source: 'lxc',
+                    };
+                } catch (_e) {
+                    return { list: null, note: gettext('Could not read container interfaces') };
+                }
+            }
+            if (!(conf.agent && /^(1|enabled=1)/.test(String(conf.agent)))) {
+                return { list: null, note: gettext('No guest agent configured') };
+            }
+            try {
+                const data = await api(`/nodes/${g.node}/qemu/${g.vmid}/agent/network-get-interfaces`);
+                const list = data?.result;
+                if (!Array.isArray(list)) {
+                    return { list: null, note: data?.result?.error?.desc || gettext('Guest agent returned no data') };
+                }
+                return {
+                    list: list.map((n) => ({
+                        iface: n.name,
+                        mac: (n['hardware-address'] || '').toLowerCase(),
+                        addrs: (n['ip-addresses'] || []).map((a) => splitCidr(a['ip-address'], a.prefix)),
+                    })),
+                    source: 'guest-agent',
+                };
+            } catch (e) {
+                return {
+                    list: null,
+                    note:
+                        e?.status === 403 || /permission/i.test(e?.htmlStatus || '')
+                            ? gettext('No permission for guest agent')
+                            : gettext('Guest agent not running'),
                 };
             }
-            return nics;
         },
 
         collect: async function () {
             const me = this;
-            const guests = (await api('/cluster/resources?type=vm')) || [];
+            const [guests, ipam] = await Promise.all([
+                api('/cluster/resources?type=vm').then((d) => d || []),
+                // Only the built-in PVE IPAM supports this; other setups just return nothing.
+                api('/cluster/sdn/ipams/pve/status').catch(() => []),
+            ]);
             const rows = [];
+            const guestByVmid = {};
             const jobs = [];
 
             for (const g of guests) {
@@ -343,155 +498,227 @@
                     continue;
                 }
                 const gk = `${g.type}/${g.vmid}`;
+                guestByVmid[g.vmid] = g;
                 const transitioned = me.lastStatus[gk] !== undefined && me.lastStatus[gk] !== g.status;
                 me.lastStatus[gk] = g.status;
 
                 jobs.push(async () => {
                     const conf = await me.getConfig(g, transitioned);
                     const nics = me.configuredNics(g.type, conf);
+                    const nicByMac = Object.fromEntries(nics.filter((n) => n.mac).map((n) => [n.mac, n]));
                     const base = {
+                        kind: 'guest',
                         vmid: g.vmid,
                         name: g.name || conf.name || conf.hostname || '',
                         type: g.type,
                         node: g.node,
                         status: g.status,
                     };
-                    const found = [];
-                    let note = '';
+                    const mine = [];
+                    const virt = [];
+                    const used = new Set();
+                    const rep = await me.reported(g, conf);
 
-                    if (g.status === 'running' && g.type === 'lxc') {
-                        try {
-                            const ifs = (await api(`/nodes/${g.node}/lxc/${g.vmid}/interfaces`)) || [];
-                            for (const i of ifs) {
-                                const addrs = [];
-                                for (const v of [i.inet, i.inet6]) {
-                                    if (Array.isArray(v)) {
-                                        addrs.push(...v);
-                                    } else if (v) {
-                                        addrs.push(...String(v).split(/[\s,]+/));
-                                    }
-                                }
-                                found.push({ iface: i.name, mac: (i.hwaddr || '').toLowerCase(), addrs: addrs.filter(Boolean).map((a) => splitCidr(a)) });
-                            }
-                        } catch (_e) {
-                            note = gettext('Could not read container interfaces');
+                    for (const f of rep.list || []) {
+                        const addrs = f.addrs.filter((a) => a && !isLoopback(a.ip));
+                        const nic = nicByMac[f.mac];
+                        if (!nic && (isNullMac(f.mac) || f.iface === 'lo')) {
+                            continue;
                         }
-                    } else if (g.status === 'running' && g.type === 'qemu') {
-                        const agentOn = conf.agent && /^(1|enabled=1)/.test(String(conf.agent));
-                        if (!agentOn) {
-                            note = gettext('No guest agent configured');
-                        } else {
-                            try {
-                                const data = await api(`/nodes/${g.node}/qemu/${g.vmid}/agent/network-get-interfaces`);
-                                const list = data?.result;
-                                if (!Array.isArray(list)) {
-                                    note = data?.result?.error?.desc || gettext('Guest agent returned no data');
-                                } else {
-                                    for (const n of list) {
-                                        found.push({
-                                            iface: n.name,
-                                            mac: (n['hardware-address'] || '').toLowerCase(),
-                                            addrs: (n['ip-addresses'] || []).map((a) => splitCidr(a['ip-address'], a.prefix)),
-                                        });
-                                    }
-                                }
-                            } catch (e) {
-                                note = e?.status === 403 || /permission/i.test(e?.htmlStatus || '')
-                                    ? gettext('No permission for guest agent')
-                                    : gettext('Guest agent not running');
-                            }
+                        if (!nic && VIRTUAL_IFACE_RE.test(f.iface || '')) {
+                            addrs.forEach((a) => virt.push({ ...a, iface: f.iface }));
+                            continue;
                         }
-                    }
-
-                    let emitted = 0;
-                    for (const f of found) {
-                        const cfg = nics[f.mac] || {};
-                        for (const a of f.addrs) {
-                            if (!a || isLoopback(a.ip)) {
-                                continue;
-                            }
-                            rows.push({
-                                ...base,
-                                key: `${gk}|${f.iface}|${a.ip}`,
-                                iface: f.iface,
-                                mac: f.mac,
-                                bridge: cfg.bridge || '',
-                                vlan: cfg.vlan || '',
-                                ...a,
-                                virtual: VIRTUAL_IFACE_RE.test(f.iface || '') && !nics[f.mac],
-                                source: g.type === 'lxc' ? 'lxc' : 'guest-agent',
-                            });
-                            emitted++;
+                        if (nic) {
+                            used.add(nic.key);
                         }
-                    }
-
-                    // Stopped containers: show statically configured addresses.
-                    if (g.status !== 'running' && g.type === 'lxc') {
-                        for (const n of Object.values(nics)) {
-                            for (const ip of [n.ip, n.ip6]) {
-                                if (ip && ip !== 'dhcp' && ip !== 'auto' && ip !== 'manual') {
-                                    const a = splitCidr(ip);
-                                    rows.push({ ...base, key: `${gk}|${n.name}|${a.ip}`, iface: n.name, mac: n.mac, bridge: n.bridge || '', vlan: n.vlan || '', ...a, source: 'config' });
-                                    emitted++;
-                                }
-                            }
-                        }
-                    }
-
-                    // Guest with no address found: one placeholder row per configured NIC.
-                    if (emitted === 0) {
-                        const list = Object.values(nics);
-                        if (!note) {
-                            note = g.status === 'running' ? gettext('No address reported') : gettext('Stopped');
-                        }
-                        (list.length ? list : [{}]).forEach((n, idx) =>
-                            rows.push({ ...base, key: `${gk}|none|${idx}`, iface: n.name || '', mac: n.mac || '', bridge: n.bridge || '', vlan: n.vlan || '', source: '', note }),
-                        );
-                    } else if (note) {
-                        rows.forEach((r) => {
-                            if (r.vmid === g.vmid && r.type === g.type) {
-                                r.note = note;
-                            }
+                        mine.push({
+                            ...base,
+                            key: `${gk}|${f.iface}`,
+                            iface: f.iface,
+                            mac: f.mac,
+                            bridge: nic?.bridge || '',
+                            vlan: nic?.vlan || '',
+                            ipv4: addrs.filter((a) => a.family === 4).map((a) => ({ ...a, src: [rep.source] })),
+                            ipv6: addrs.filter((a) => a.family === 6).map((a) => ({ ...a, src: [rep.source] })),
+                            reported: true,
                         });
                     }
+
+                    // Configured NICs the guest didn't report (stopped, no agent, link down).
+                    for (const n of nics) {
+                        if (used.has(n.key)) {
+                            continue;
+                        }
+                        const row = {
+                            ...base,
+                            key: `${gk}|${n.key}`,
+                            iface: n.name,
+                            mac: n.mac,
+                            bridge: n.bridge,
+                            vlan: n.vlan,
+                            ipv4: [],
+                            ipv6: [],
+                            note: rep.list ? gettext('No address reported') : rep.note,
+                            reported: false,
+                        };
+                        // Stopped containers: statically configured addresses.
+                        if (g.type === 'lxc' && g.status !== 'running') {
+                            for (const ip of [n.ip, n.ip6]) {
+                                if (ip && !['dhcp', 'auto', 'manual'].includes(ip)) {
+                                    const a = splitCidr(ip);
+                                    row[a.family === 4 ? 'ipv4' : 'ipv6'].push({ ...a, src: ['config'] });
+                                }
+                            }
+                        }
+                        mine.push(row);
+                    }
+
+                    if (!mine.length) {
+                        mine.push({ ...base, key: `${gk}|none`, iface: '', mac: '', bridge: '', vlan: '', ipv4: [], ipv6: [], note: rep.note || gettext('No network interfaces') });
+                    }
+                    mine[0].virt = virt;
+                    if (rep.note && rep.list === null) {
+                        mine.forEach((r) => {
+                            r.note = rep.note;
+                        });
+                    }
+                    rows.push(...mine);
                 });
             }
 
             await pool(jobs, MAX_PARALLEL);
+            me.mergeIpam(ipam || [], rows, guestByVmid);
+
+            for (const r of rows) {
+                r.virt = r.virt || [];
+                const src = new Set();
+                [...r.ipv4, ...r.ipv6].forEach((a) => a.src.forEach((s) => src.add(s)));
+                r.sources = [...src].join(', ');
+            }
             return rows;
+        },
+
+        // Merge SDN PVE IPAM allocations into the rows.
+        mergeIpam: function (entries, rows, guestByVmid) {
+            const byMac = {};
+            rows.forEach((r) => {
+                if (r.mac) {
+                    byMac[r.mac] = r;
+                }
+            });
+
+            for (const e of entries) {
+                if (!e || !e.ip) {
+                    continue;
+                }
+                const pfx = String(e.subnet || '').split('/')[1];
+                const a = splitCidr(e.ip, pfx);
+                const fam = a.family === 4 ? 'ipv4' : 'ipv6';
+                const ipamAddr = { ...a, src: ['sdn-ipam'] };
+
+                if (e.gateway) {
+                    rows.push({
+                        kind: 'gateway',
+                        key: `gw|${e.vnet}|${e.ip}`,
+                        vmid: '',
+                        name: `${gettext('Gateway')} (${e.vnet})`,
+                        type: 'gateway',
+                        node: '',
+                        status: '',
+                        iface: '',
+                        mac: '',
+                        bridge: e.vnet,
+                        vlan: '',
+                        ipv4: fam === 'ipv4' ? [ipamAddr] : [],
+                        ipv6: fam === 'ipv6' ? [ipamAddr] : [],
+                        note: `${gettext('Zone')} ${e.zone}, ${e.subnet}`,
+                    });
+                    continue;
+                }
+
+                const mac = (e.mac || '').toLowerCase();
+                const row = mac ? byMac[mac] : null;
+                if (row) {
+                    const existing = row[fam].find((x) => x.ip === a.ip);
+                    if (existing) {
+                        existing.src.push('sdn-ipam');
+                    } else if (row.reported && row.status === 'running' && row[fam].length) {
+                        // Guest reports other addresses in this family on this NIC.
+                        row[fam].push({ ...ipamAddr, mismatch: true });
+                        row.warn = `${gettext('SDN IPAM allocated')} ${a.ip} ${gettext('but the guest reports')} ${row[fam].filter((x) => !x.mismatch).map((x) => x.ip).join(', ')}`;
+                    } else {
+                        row[fam].push(ipamAddr);
+                    }
+                    continue;
+                }
+
+                const g = guestByVmid[e.vmid];
+                if (g) {
+                    // Allocation for a guest that has no NIC with this MAC anymore.
+                    rows.push({
+                        kind: 'guest',
+                        key: `ipam|${e.ip}`,
+                        vmid: g.vmid,
+                        name: g.name || e.hostname || '',
+                        type: g.type,
+                        node: g.node,
+                        status: g.status,
+                        iface: '',
+                        mac,
+                        bridge: e.vnet,
+                        vlan: '',
+                        ipv4: fam === 'ipv4' ? [ipamAddr] : [],
+                        ipv6: fam === 'ipv6' ? [ipamAddr] : [],
+                        warn: gettext('Stale SDN IPAM entry: the guest has no NIC with this MAC'),
+                    });
+                    continue;
+                }
+
+                rows.push({
+                    kind: 'reserved',
+                    key: `ipam|${e.ip}`,
+                    vmid: e.vmid || '',
+                    name: e.hostname || gettext('Reserved'),
+                    type: 'reserved',
+                    node: '',
+                    status: '',
+                    iface: '',
+                    mac,
+                    bridge: e.vnet,
+                    vlan: '',
+                    ipv4: fam === 'ipv4' ? [ipamAddr] : [],
+                    ipv6: fam === 'ipv6' ? [ipamAddr] : [],
+                    warn: e.vmid ? gettext('SDN IPAM entry for a guest that no longer exists') : undefined,
+                    note: `${gettext('Zone')} ${e.zone}, ${e.subnet}`,
+                });
+            }
         },
 
         applyRows: function () {
             const me = this;
             const s = me.settings;
-            const rows = me.allRows.filter((r) => {
-                if (!s.showStopped && r.status !== 'running') {
-                    return false;
-                }
-                if (r.ip) {
-                    if (!s.showIPv6 && r.family === 'IPv6') {
-                        return false;
-                    }
-                    if (!s.showLinkLocal && isLinkLocal(r.ip)) {
-                        return false;
-                    }
-                    if (s.hideVirtual && r.virtual) {
-                        return false;
-                    }
-                }
-                return true;
-            });
+            const rows = me.allRows.filter((r) => s.showStopped || r.kind !== 'guest' || r.status === 'running');
 
-            // Duplicate detection: same IP on more than one guest (running only).
+            // Duplicate detection: same address on more than one guest/gateway.
+            // Container-runtime addresses are excluded (pod ranges overlap by design).
             const owners = {};
             for (const r of rows) {
-                if (r.ip && r.status === 'running' && !isLinkLocal(r.ip)) {
-                    (owners[r.ip] = owners[r.ip] || new Set()).add(`${r.type}/${r.vmid}`);
+                if (r.kind === 'guest' && r.status !== 'running') {
+                    continue;
+                }
+                const owner = r.kind === 'guest' ? `${r.type}/${r.vmid}` : r.key;
+                for (const a of [...r.ipv4, ...r.ipv6]) {
+                    if (!a.mismatch && !isLinkLocal(a.ip)) {
+                        (owners[a.ip] = owners[a.ip] || new Set()).add(owner);
+                    }
                 }
             }
-            rows.forEach((r) => {
-                r.dup = !!(r.ip && owners[r.ip] && owners[r.ip].size > 1);
-            });
+            for (const r of rows) {
+                for (const a of [...r.ipv4, ...r.ipv6]) {
+                    a.dup = !!(owners[a.ip] && owners[a.ip].size > 1 && !a.mismatch);
+                }
+            }
 
             // Incremental update keeps scroll position and selection.
             const store = me.store;
@@ -504,7 +731,7 @@
                 if (!r) {
                     toRemove.push(rec);
                 } else {
-                    rec.set(r, { dirty: false });
+                    rec.set({ warn: undefined, note: undefined, ...r }, { dirty: false });
                     incoming.delete(rec.getId());
                 }
             });
@@ -515,70 +742,85 @@
             store.endUpdate();
             store.sort();
             me.applyFilter();
+            me.getView().refresh();
 
-            const ips = rows.filter((r) => r.ip).length;
-            const running = new Set(rows.filter((r) => r.status === 'running').map((r) => `${r.type}/${r.vmid}`)).size;
+            const count = (fam) => rows.reduce((n, r) => n + me.visibleAddrs(r[fam]).length, 0);
+            const running = new Set(rows.filter((r) => r.kind === 'guest' && r.status === 'running').map((r) => `${r.type}/${r.vmid}`)).size;
             const dups = Object.values(owners).filter((o) => o.size > 1).length;
-            const time = new Date().toLocaleTimeString();
-            let text = `${running} running &middot; ${ips} addresses`;
+            const warns = rows.filter((r) => r.warn).length;
+            let text = `${running} running &middot; ${count('ipv4')} IPv4`;
+            if (!s.hideIPv6) {
+                text += ` &middot; ${count('ipv6')} IPv6`;
+            }
             if (dups) {
                 text += ` &middot; <span style="color:#c0392b"><i class="fa fa-exclamation-triangle"></i> ${dups} duplicate</span>`;
+            }
+            if (warns) {
+                text += ` &middot; <span style="color:#d68910"><i class="fa fa-exclamation-circle"></i> ${warns} IPAM ${warns === 1 ? 'issue' : 'issues'}</span>`;
             }
             if (me.lastError) {
                 text += ` &middot; <span style="color:#c0392b">${Ext.htmlEncode(me.lastError)}</span>`;
             }
-            me.down('#summary').setText(`${text} &middot; ${time}`);
+            me.down('#summary').setText(`${text} &middot; ${new Date().toLocaleTimeString()}`);
         },
 
         applyFilter: function () {
             const me = this;
+            const s = me.settings;
             const q = (me.down('#search')?.getValue() || '').trim().toLowerCase();
             const store = me.store;
             store.clearFilter(!!q);
             if (q) {
-                store.filterBy((rec) =>
-                    ['vmid', 'name', 'node', 'cidr', 'mac', 'iface', 'bridge', 'note'].some((f) =>
-                        String(rec.get(f) ?? '').toLowerCase().includes(q),
-                    ),
-                );
+                store.filterBy((rec) => {
+                    const addrs = [...(rec.get('ipv4') || []), ...(s.hideIPv6 ? [] : rec.get('ipv6') || []), ...(s.hideVirtual ? [] : rec.get('virt') || [])];
+                    return (
+                        addrs.some((a) => a.cidr.toLowerCase().includes(q)) ||
+                        ['vmid', 'name', 'node', 'mac', 'iface', 'bridge', 'note', 'sources'].some((f) =>
+                            String(rec.get(f) ?? '').toLowerCase().includes(q),
+                        )
+                    );
+                });
             }
         },
     });
 
     // Insert the panel into Datacenter's menu, right after the SDN section.
-    // Wrap the base config panel's initComponent (runs after PVE.dc.Config has
-    // built its item list, before the menu tree is created).
+    // Wraps the base config panel's initComponent, which runs after
+    // PVE.dc.Config has built its item list and before the menu tree is created.
     const proto = PVE.panel.Config.prototype;
     const origInit = proto.initComponent;
     proto.initComponent = function () {
-            const me = this;
-            if (me.$className === 'PVE.dc.Config' && Array.isArray(me.items) && !me.items.some((i) => i.itemId === ITEM_ID)) {
-                const caps = Ext.state.Manager.get('GuiCap') || {};
-                if (caps.vms && caps.vms['VM.Audit']) {
-                    let idx = -1;
-                    me.items.forEach((item, i) => {
-                        if (/^sdn/.test(item.itemId || '')) {
-                            idx = i;
-                        }
-                    });
-                    if (idx === -1) {
-                        idx = me.items.findIndex((i) => i.itemId === 'support');
+        const me = this;
+        if (me.$className === 'PVE.dc.Config' && Array.isArray(me.items) && !me.items.some((i) => i.itemId === ITEM_ID)) {
+            const caps = Ext.state.Manager.get('GuiCap') || {};
+            if (caps.vms && caps.vms['VM.Audit']) {
+                let idx = -1;
+                me.items.forEach((item, i) => {
+                    if (/^sdn/.test(item.itemId || '')) {
+                        idx = i;
                     }
-                    const entry = {
-                        xtype: 'pveIpAddressView',
-                        title: gettext('IP Addresses'),
-                        iconCls: 'fa fa-map-marker',
-                        itemId: ITEM_ID,
-                    };
-                    if (idx === -1) {
+                });
+                const entry = {
+                    xtype: 'pveIpAddressView',
+                    title: gettext('IP Addresses'),
+                    iconCls: 'fa fa-map-marker',
+                    itemId: ITEM_ID,
+                };
+                if (idx !== -1) {
+                    me.items.splice(idx + 1, 0, entry);
+                } else {
+                    const support = me.items.findIndex((i) => i.itemId === 'support');
+                    if (support === -1) {
                         me.items.push(entry);
                     } else {
-                        me.items.splice(me.items[idx].itemId === 'support' ? idx : idx + 1, 0, entry);
+                        me.items.splice(support, 0, entry);
                     }
                 }
             }
-            return origInit.apply(this, arguments);
+        }
+        return origInit.apply(this, arguments);
     };
 
     Ext.util.CSS.createStyleSheet('.pve-ipview-stopped .x-grid-cell { opacity: 0.55; }', 'pve-ip-view-css');
+    window.PVEIPViewVersion = VERSION;
 })();
