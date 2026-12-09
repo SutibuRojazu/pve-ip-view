@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.8';
+    const VERSION = '1.1.9';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -80,6 +80,7 @@
             'key', 'kind', 'vmid', 'name', 'type', 'node', 'status', 'iface', 'mac',
             'bridge', 'vlan', 'note', 'warn', 'sources', 'reportedBy',
             { name: 'stale', type: 'boolean' },
+            { name: 'noNics', type: 'boolean' },
             { name: 'reported', type: 'boolean' },
             { name: 'ipv4', type: 'auto' },
             { name: 'ipv6', type: 'auto' },
@@ -224,15 +225,18 @@
             ];
 
             const enc = (v) => Ext.htmlEncode(v ?? '');
+            // Dimmed, italic explanatory text for cells that would otherwise be blank.
+            const label = (meta, text, tip) => {
+                if (tip) {
+                    meta.tdAttr = `data-qtip="${enc(tip)}"`;
+                }
+                return `<span style="opacity:0.6;font-style:italic">${enc(text)}</span>`;
+            };
+            const isIpamRow = (rec) => rec.get('kind') === 'gateway' || rec.get('kind') === 'reserved' || rec.get('stale');
             const addrCell = (field) => (list, meta, rec) => {
                 const shown = me.visibleAddrs(list);
                 if (!shown.length) {
-                    const dim = (text, tip) => {
-                        if (tip) {
-                            meta.tdAttr = `data-qtip="${enc(tip)}"`;
-                        }
-                        return `<span style="opacity:0.6;font-style:italic">${enc(text)}</span>`;
-                    };
+                    const dim = (text, tip) => label(meta, text, tip);
                     const fam = field === 'ipv4' ? 'IPv4' : 'IPv6';
                     if (field !== 'virt' && rec.get('reported')) {
                         if ((list || []).length) {
@@ -249,10 +253,25 @@
                             ),
                         );
                     }
+                    if (field === 'virt') {
+                        return '';
+                    }
+                    if (isIpamRow(rec)) {
+                        return dim(
+                            gettext('None in IPAM'),
+                            Ext.String.format(gettext('The SDN IPAM entry for this row has no {0} address.'), fam),
+                        );
+                    }
+                    if (rec.get('noNics')) {
+                        return field === 'ipv4' ? dim(rec.get('note') || gettext('No NICs configured')) : dim('n/a');
+                    }
                     if (field === 'ipv4' && rec.get('note')) {
                         return dim(rec.get('note'));
                     }
-                    return '';
+                    if (field === 'ipv6' && rec.get('note')) {
+                        return dim(`${gettext('Unknown')} (${gettext('hover for details')})`, rec.get('note'));
+                    }
+                    return dim(gettext('Unknown'));
                 }
                 const tips = [];
                 const html = shown.map((a) => {
@@ -295,7 +314,23 @@
                             : '<i class="fa fa-stop-circle faded"></i>';
                     },
                 },
-                { header: 'ID', dataIndex: 'vmid', width: 70 },
+                {
+                    header: 'ID',
+                    dataIndex: 'vmid',
+                    width: 70,
+                    renderer: (v, meta, rec) => {
+                        if (v !== '' && v !== undefined && v !== null) {
+                            return enc(v);
+                        }
+                        return label(
+                            meta,
+                            '\u2014',
+                            rec.get('kind') === 'gateway'
+                                ? gettext('SDN gateways have no VMID.')
+                                : gettext('This SDN IPAM entry is not attached to a guest.'),
+                        );
+                    },
+                },
                 {
                     header: gettext('Name'),
                     dataIndex: 'name',
@@ -342,7 +377,15 @@
                     width: 90,
                     hidden: !me.settings.showNode,
                     hideable: false,
-                    renderer: enc,
+                    renderer: (v, meta, rec) => {
+                        if (v) {
+                            return enc(v);
+                        }
+                        if (rec.get('kind') === 'gateway') {
+                            return label(meta, gettext('All nodes'), gettext('SDN VNets and their gateways exist on every node.'));
+                        }
+                        return label(meta, 'n/a', gettext('This SDN IPAM entry is not attached to a guest, so it has no node.'));
+                    },
                 },
                 {
                     header: gettext('Type'),
@@ -394,14 +437,42 @@
                     header: 'MAC',
                     dataIndex: 'mac',
                     width: 160,
-                    renderer: (v) => `<span style="font-family:monospace">${enc(v)}</span>`,
+                    renderer: (v, meta, rec) => {
+                        if (v) {
+                            return `<span style="font-family:monospace">${enc(v)}</span>`;
+                        }
+                        if (rec.get('kind') === 'gateway') {
+                            return label(meta, 'n/a', gettext('The gateway address lives on the VNet bridge on each node, not on a guest NIC.'));
+                        }
+                        if (rec.get('kind') === 'reserved') {
+                            return label(meta, gettext('None recorded'), gettext('This SDN IPAM entry has no MAC address.'));
+                        }
+                        if (rec.get('noNics')) {
+                            return label(meta, 'n/a', gettext('This guest has no network interfaces.'));
+                        }
+                        return label(meta, gettext('Unknown'));
+                    },
                 },
                 {
                     header: gettext('Bridge / VNet'),
                     dataIndex: 'bridge',
                     width: 140,
-                    renderer: (v, _m, rec) =>
-                        enc(v) + (rec.get('vlan') ? ` <span style="opacity:0.6">(VLAN ${enc(rec.get('vlan'))})</span>` : ''),
+                    renderer: (v, meta, rec) => {
+                        if (!v) {
+                            if (rec.get('reported')) {
+                                return label(
+                                    meta,
+                                    gettext('Not in VM config'),
+                                    gettext('The guest reports this interface, but its MAC is not in the Proxmox config. Typical for PCI-passthrough/SR-IOV NICs, or a MAC changed inside the guest.'),
+                                );
+                            }
+                            if (rec.get('noNics')) {
+                                return label(meta, 'n/a', gettext('This guest has no network interfaces.'));
+                            }
+                            return label(meta, gettext('Unknown'));
+                        }
+                        return enc(v) + (rec.get('vlan') ? ` <span style="opacity:0.6">(VLAN ${enc(rec.get('vlan'))})</span>` : '');
+                    },
                 },
                 {
                     header: gettext('Source'),
@@ -409,6 +480,9 @@
                     flex: 1,
                     minWidth: 150,
                     renderer: (v, meta, rec) => {
+                        if (!v) {
+                            return label(meta, gettext('Unavailable'), rec.get('note') || gettext('No data source for this row.'));
+                        }
                         if (rec.get('note') && (rec.get('ipv4') || []).length) {
                             meta.tdAttr = `data-qtip="${enc(rec.get('note'))}"`;
                         }
@@ -671,12 +745,14 @@
                     }
 
                     if (!mine.length) {
-                        mine.push({ ...base, key: `${gk}|none`, iface: '', mac: '', bridge: '', vlan: '', ipv4: [], ipv6: [], note: rep.note || gettext('No network interfaces') });
+                        mine.push({ ...base, key: `${gk}|none`, iface: '', mac: '', bridge: '', vlan: '', ipv4: [], ipv6: [], noNics: true, note: gettext('No NICs configured') });
                     }
                     mine[0].virt = virt;
                     if (rep.note && rep.list === null) {
                         mine.forEach((r) => {
-                            r.note = rep.note;
+                            if (!r.noNics) {
+                                r.note = rep.note;
+                            }
                         });
                     }
                     rows.push(...mine);

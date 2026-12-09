@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.9
+
+- No more unexplained blank cells (except the Docker/K8s/vEth column): ID,
+  IPv4/IPv6, Node, MAC, Bridge/VNet and Source show a dimmed label with a
+  tooltip when there's no value, e.g. *None in IPAM*, *Unknown*,
+  *All nodes*, *None recorded*, *Unavailable*. In IPv4/IPv6, *Unknown* reads
+  *Unknown (hover for details)* when a tooltip explains why.
+- NICs the guest reports but that aren't in the Proxmox config (PCI
+  passthrough, SR-IOV) are labelled *Not in VM config* under Bridge/VNet.
+- Guests with no NICs show *No NICs configured* consistently.
+
 ## 1.1.8
 
 - The Interface column labels rows that aren't a guest NIC instead of leaving

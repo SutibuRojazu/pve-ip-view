@@ -66,6 +66,17 @@ against what guests actually report.
 - Rows that aren't a guest NIC say so in the Interface column instead of
   leaving it blank: *SDN gateway*, *IPAM reservation* (an IPAM entry with no
   guest), or *No matching NIC* (a stale IPAM entry whose MAC no guest NIC has).
+- Every other column explains a missing value too (hover for details):
+  - **ID:** *—* for gateways and reservations (no VMID).
+  - **IPv4/IPv6:** *None in IPAM* (the IPAM entry has no address in that
+    family) or *Unknown (hover for details)* (the guest couldn't be asked;
+    the tooltip says why).
+  - **Node:** *All nodes* for SDN gateways, *n/a* for reservations.
+  - **MAC:** *n/a* for gateways, *None recorded* for reservations without one.
+  - **Bridge/VNet:** *Not in VM config*: the guest reports a NIC whose MAC
+    isn't in the Proxmox config, typically a PCI-passthrough/SR-IOV NIC.
+  - **Source:** *Unavailable* when nothing could be read for the row.
+  - Only the Docker/K8s/vEth column is left blank when empty.
 - Double-click a guest row to jump to that guest.
 - Works with both the light and dark Proxmox themes.
 - Settings are remembered in your browser.
@@ -181,7 +192,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.8
+VER=1.1.9
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
@@ -248,6 +259,7 @@ restarts `pveproxy`.
 | No *All Interfaces* entry under Datacenter | Hard-refresh the browser. Make sure the add-on is installed on the node whose address you browse to. Check with `grep pve-ip-view /usr/share/pve-manager/index.html.tpl`. |
 | Entry disappeared after an update | The apt hook should restore it. If it didn't, run `/usr/local/share/pve-ip-view/install.sh` and hard-refresh. |
 | *None assigned* on an interface | The guest reports the interface but it has no address in that family. Expected for capture/monitoring (listen-only) interfaces; otherwise check the guest's network config. |
+| *Not in VM config* under Bridge/VNet | The guest reports a NIC that isn't in the VM's Proxmox network config: usually a PCI-passthrough or SR-IOV NIC, or a MAC changed inside the guest. |
 | *Not reported by guest* | The NIC is in the VM's Proxmox config but the guest agent doesn't list it. Check that the interface is up and its driver is loaded inside the guest. |
 | *No guest agent configured* | Enable the agent in the VM's options, then stop and start the VM. |
 | *Guest agent not running* | Install and start `qemu-guest-agent` inside the VM. Test from the host with `qm guest cmd <vmid> ping`. |
