@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.7
+
+- Interfaces the guest reports with no address now say **None assigned**
+  (with a tooltip) instead of leaving the cell blank, for example
+  capture/monitoring interfaces. Interfaces with only hidden link-local
+  addresses say **Link-local only**.
+- NICs in the Proxmox config that the guest agent doesn't report now say
+  **Not reported by guest** (was "No address reported").
+- The Source column shows the reporting source for these interfaces too.
+
 ## 1.1.6
 
 - Renamed the **docker/k8s/veth** column and its checkbox to

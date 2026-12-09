@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.6';
+    const VERSION = '1.1.7';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -78,7 +78,8 @@
         idProperty: 'key',
         fields: [
             'key', 'kind', 'vmid', 'name', 'type', 'node', 'status', 'iface', 'mac',
-            'bridge', 'vlan', 'note', 'warn', 'sources',
+            'bridge', 'vlan', 'note', 'warn', 'sources', 'reportedBy',
+            { name: 'reported', type: 'boolean' },
             { name: 'ipv4', type: 'auto' },
             { name: 'ipv6', type: 'auto' },
             { name: 'virt', type: 'auto' },
@@ -225,8 +226,30 @@
             const addrCell = (field) => (list, meta, rec) => {
                 const shown = me.visibleAddrs(list);
                 if (!shown.length) {
+                    const dim = (text, tip) => {
+                        if (tip) {
+                            meta.tdAttr = `data-qtip="${enc(tip)}"`;
+                        }
+                        return `<span style="opacity:0.6;font-style:italic">${enc(text)}</span>`;
+                    };
+                    const fam = field === 'ipv4' ? 'IPv4' : 'IPv6';
+                    if (field !== 'virt' && rec.get('reported')) {
+                        if ((list || []).length) {
+                            return dim(
+                                gettext('Link-local only'),
+                                Ext.String.format(gettext('Only link-local {0} addresses; tick Show Link-Local to see them.'), fam),
+                            );
+                        }
+                        return dim(
+                            gettext('None assigned'),
+                            Ext.String.format(
+                                gettext('The guest reports this interface, but it has no {0} address (for example a capture/monitoring interface, or not configured).'),
+                                fam,
+                            ),
+                        );
+                    }
                     if (field === 'ipv4' && rec.get('note')) {
-                        return `<span style="opacity:0.6">${enc(rec.get('note'))}</span>`;
+                        return dim(rec.get('note'));
                     }
                     return '';
                 }
@@ -585,6 +608,7 @@
                             ipv4: addrs.filter((a) => a.family === 4).map((a) => ({ ...a, src: [rep.source] })),
                             ipv6: addrs.filter((a) => a.family === 6).map((a) => ({ ...a, src: [rep.source] })),
                             reported: true,
+                            reportedBy: rep.source,
                         });
                     }
 
@@ -602,7 +626,7 @@
                             vlan: n.vlan,
                             ipv4: [],
                             ipv6: [],
-                            note: rep.list ? gettext('No address reported') : rep.note,
+                            note: rep.list ? gettext('Not reported by guest') : rep.note,
                             reported: false,
                         };
                         // Stopped containers: statically configured addresses.
@@ -636,6 +660,9 @@
             for (const r of rows) {
                 r.virt = r.virt || [];
                 const src = new Set();
+                if (r.reportedBy) {
+                    src.add(r.reportedBy); // the guest reported this interface, even with no addresses
+                }
                 [...r.ipv4, ...r.ipv6].forEach((a) => a.src.forEach((s) => src.add(s)));
                 r.sources = [...src].join(', ');
             }

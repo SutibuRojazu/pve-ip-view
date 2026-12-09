@@ -53,8 +53,16 @@ against what guests actually report.
   `guest-agent`, `lxc`, `config` and/or `sdn-ipam`.
 - Searches by IP, name, MAC, VMID, node, interface, bridge/VNet or source.
   Hidden columns are left out of the search.
-- Guests that can't report an address say why: *No guest agent configured*,
-  *Guest agent not running*, or *No permission for guest agent*.
+- Empty address cells are never left blank, so missing data can't be mistaken
+  for an unassigned address:
+  - *None assigned*: the guest reported the interface, but it has no address
+    in that family (for example a capture/monitoring interface).
+  - *Link-local only*: only `fe80::` / `169.254.x.x` addresses, which are
+    hidden until you tick Show Link-Local.
+  - *Not reported by guest*: the NIC exists in the Proxmox config, but the
+    guest agent doesn't report it (link down, driver missing).
+  - *No guest agent configured*, *Guest agent not running*, or *No permission
+    for guest agent*: the guest couldn't be asked at all.
 - Double-click a guest row to jump to that guest.
 - Works with both the light and dark Proxmox themes.
 - Settings are remembered in your browser.
@@ -170,7 +178,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.6
+VER=1.1.7
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
@@ -236,6 +244,8 @@ restarts `pveproxy`.
 | --- | --- |
 | No *All Interfaces* entry under Datacenter | Hard-refresh the browser. Make sure the add-on is installed on the node whose address you browse to. Check with `grep pve-ip-view /usr/share/pve-manager/index.html.tpl`. |
 | Entry disappeared after an update | The apt hook should restore it. If it didn't, run `/usr/local/share/pve-ip-view/install.sh` and hard-refresh. |
+| *None assigned* on an interface | The guest reports the interface but it has no address in that family. Expected for capture/monitoring (listen-only) interfaces; otherwise check the guest's network config. |
+| *Not reported by guest* | The NIC is in the VM's Proxmox config but the guest agent doesn't list it. Check that the interface is up and its driver is loaded inside the guest. |
 | *No guest agent configured* | Enable the agent in the VM's options, then stop and start the VM. |
 | *Guest agent not running* | Install and start `qemu-guest-agent` inside the VM. Test from the host with `qm guest cmd <vmid> ping`. |
 | *No permission for guest agent* | Grant `VM.GuestAgent.Audit` (PVE 9) or `VM.Monitor` (PVE 8). |
