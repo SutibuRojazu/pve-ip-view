@@ -9,7 +9,7 @@ also merges in allocations from Proxmox's built-in SDN IPAM.
 
 ![All Interfaces view](docs/screenshot.png)
 
-*Screenshot uses sample data. The view sits in the Datacenter menu right below the SDN section (highlighted on the left). Show Docker/K8s/vEth is ticked to show container and pod addresses (172.x). Also visible: SDN IPAM records (a gateway, a reservation, an IPAM/guest mismatch in orange), a duplicate IP in red, and explanatory labels where a value is missing.*
+*Screenshot uses sample data. The view sits in the Datacenter menu right below the SDN section (highlighted on the left). Show Docker/K8s/vEth is ticked to show container and pod addresses (172.x); only guests running Docker or Kubernetes have entries there, so most containers (`lxc` source) leave it empty. Also visible: SDN IPAM records (a gateway, a reservation, an IPAM/guest mismatch in orange), a duplicate IP in red, and explanatory labels where a value is missing.*
 
 ## Why
 
@@ -29,9 +29,12 @@ against what guests actually report.
 - Toolbar toggles, all **off by default** so the view starts uncluttered:
   - **Show IPv6** shows the IPv6 column.
   - **Show Docker/K8s/vEth** shows the column of container-runtime and pod
-    addresses (docker, veth, cni, flannel, calico, cilium, kube-*
-    interfaces). Off by default so Kubernetes nodes don't bury their real
-    addresses.
+    addresses *inside* a guest (docker, veth, cni, flannel, calico, cilium,
+    kube-* interfaces). Off by default so Kubernetes nodes don't bury their
+    real addresses. It's empty for guests that don't run containers. A
+    Proxmox LXC container's own NIC (`eth0`, connected by a veth pair) is
+    its main interface and appears in the IPv4/IPv6 columns, not here; the
+    `lxc` source only means the addresses came from Proxmox's container API.
   - **Show Node** shows the Node column, which matters less on single-node
     setups.
   - **Show Link-Local** shows `fe80::` / `169.254.x.x` addresses.
@@ -192,7 +195,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.9
+VER=1.1.10
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh

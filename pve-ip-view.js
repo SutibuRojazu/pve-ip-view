@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.9';
+    const VERSION = '1.1.10';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -363,6 +363,7 @@
                 {
                     header: 'Docker/K8s/vEth',
                     itemId: 'colVirt',
+                    tooltip: gettext('Container-runtime interfaces inside the guest (Docker, Kubernetes CNI, and the veth pairs they create). Empty for guests that don\'t run containers. A Proxmox container\'s own NIC (eth0) is shown in the IPv4/IPv6 columns, not here.'),
                     dataIndex: 'virt',
                     width: 230,
                     hidden: !me.settings.showVirtual,

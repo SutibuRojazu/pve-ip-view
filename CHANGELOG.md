@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.10
+
+- The **Docker/K8s/vEth** column header has a tooltip explaining what it
+  lists (container-runtime interfaces inside the guest) and why it's empty
+  for most guests, including Proxmox LXC containers.
+
 ## 1.1.9
 
 - No more unexplained blank cells (except the Docker/K8s/vEth column): ID,
