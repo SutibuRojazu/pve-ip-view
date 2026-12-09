@@ -159,16 +159,21 @@ updating, **hard-refresh** the page (Ctrl+Shift+R, or Cmd+Shift+R on macOS).
 
 ## Install
 
-On each Proxmox node, as root:
+On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
+release archive with `curl` (included on every node):
 
 ```bash
-git clone https://github.com/SutibuRojazu/pve-ip-view.git
-cd pve-ip-view
+VER=1.1.0
+mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
+curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
 ```
 
-Without git, copy `install.sh` and `pve-ip-view.js` into one directory on the
-node and run `./install.sh` from there.
+If you've installed `git` (`apt install git`), cloning works too:
+
+```bash
+git clone https://github.com/SutibuRojazu/pve-ip-view.git && cd pve-ip-view && ./install.sh
+```
 
 Then hard-refresh the browser and open **Datacenter → IP Addresses** (just
 below *SDN*).
@@ -184,7 +189,13 @@ The installer:
 5. Restarts `pveproxy`. This briefly interrupts the web interface only; running
    guests are unaffected.
 
-Running `./install.sh` again is safe; use it to update.
+Running `./install.sh` again is safe.
+
+### Update
+
+Repeat the install steps with the new version number in `VER` (see
+[Releases](https://github.com/SutibuRojazu/pve-ip-view/releases)), on every
+node, then hard-refresh the browser.
 
 ### Check which guests will report addresses
 
