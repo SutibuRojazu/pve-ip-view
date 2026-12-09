@@ -33,9 +33,11 @@ against what guests actually report.
   addresses.
 - **Hide Node** (on by default) hides the Node column, which matters less on
   single-node setups.
-- **Link-local** shows `fe80::` / `169.254.x.x` addresses (off by default).
-- **Show stopped** includes stopped guests, with any statically configured
-  container addresses and SDN IPAM reservations.
+- **Hide Link-Local** (on by default) hides `fe80::` / `169.254.x.x`
+  addresses.
+- **Hide Stopped** (on by default) hides stopped guests. Untick it to list
+  them, with any statically configured container addresses and SDN IPAM
+  reservations.
 - Auto-refresh every 3, 5, 10, 30 or 60 seconds, or off. A manual refresh
   button is also available. Polling pauses while the view isn't on screen.
 - Flags **duplicate IPs** (the same address on more than one running guest or
@@ -169,7 +171,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.3
+VER=1.1.4
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh

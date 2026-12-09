@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.3';
+    const VERSION = '1.1.4';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -105,14 +105,24 @@
                 hideIPv6: true,
                 hideVirtual: true,
                 hideNode: true,
-                showLinkLocal: false,
-                showStopped: false,
+                hideLinkLocal: true,
+                hideStopped: true,
             };
             me.configCache = {}; // `${node}/${type}/${vmid}` -> { at, data }
             me.lastStatus = {}; // `${type}/${vmid}` -> status, to refresh config on transitions
 
             try {
-                Object.assign(me.settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+                const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+                // Pre-1.1.4 settings used "show" toggles; convert them.
+                if ('showLinkLocal' in saved) {
+                    saved.hideLinkLocal = saved.hideLinkLocal ?? !saved.showLinkLocal;
+                    delete saved.showLinkLocal;
+                }
+                if ('showStopped' in saved) {
+                    saved.hideStopped = saved.hideStopped ?? !saved.showStopped;
+                    delete saved.showStopped;
+                }
+                Object.assign(me.settings, saved);
             } catch (_e) {
                 // storage unavailable: keep defaults
             }
@@ -158,8 +168,8 @@
                 toggle('hideIPv6', gettext('Hide IPv6'), (v) => me.down('#colIPv6').setHidden(v)),
                 toggle('hideVirtual', gettext('Hide docker/k8s/veth'), (v) => me.down('#colVirt').setHidden(v)),
                 toggle('hideNode', gettext('Hide Node'), (v) => me.down('#colNode').setHidden(v)),
-                toggle('showLinkLocal', gettext('Link-local')),
-                toggle('showStopped', gettext('Show stopped')),
+                toggle('hideLinkLocal', gettext('Hide Link-Local')),
+                toggle('hideStopped', gettext('Hide Stopped')),
                 '->',
                 { xtype: 'tbtext', itemId: 'summary', text: '' },
                 '-',
@@ -378,7 +388,7 @@
         // Addresses of a cell after the link-local filter.
         visibleAddrs: function (list) {
             const s = this.settings;
-            return (list || []).filter((a) => s.showLinkLocal || !isLinkLocal(a.ip));
+            return (list || []).filter((a) => !s.hideLinkLocal || !isLinkLocal(a.ip));
         },
 
         schedule: function (delayMs) {
@@ -728,7 +738,7 @@
         applyRows: function () {
             const me = this;
             const s = me.settings;
-            const rows = me.allRows.filter((r) => s.showStopped || r.kind !== 'guest' || r.status === 'running');
+            const rows = me.allRows.filter((r) => !s.hideStopped || r.kind !== 'guest' || r.status === 'running');
 
             // Duplicate detection: same address on more than one guest/gateway.
             // Container-runtime addresses are excluded (pod ranges overlap by design).

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.4
+
+- For consistency with the other toggles, **Link-local** is now **Hide
+  Link-Local** and **Show stopped** is now **Hide Stopped**; both are on by
+  default. Previously saved choices are converted automatically.
+
 ## 1.1.3
 
 - Name column now defaults to a fixed 200 px instead of stretching across
