@@ -1,7 +1,7 @@
 /*
- * pve-ip-view: live "IP Addresses" panel for the Proxmox VE web UI.
+ * pve-ip-view: live "All Interfaces" panel for the Proxmox VE web UI.
  *
- * Adds Datacenter -> IP Addresses: one row per guest network interface, with
+ * Adds Datacenter -> All Interfaces: one row per guest network interface, with
  * IPv4, IPv6 and container-runtime (docker/k8s/veth) addresses in separate
  * columns, refreshed on a timer.
  *
@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.0';
+    const VERSION = '1.1.1';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -138,7 +138,7 @@
                 },
             });
 
-            me.tbar = [
+            const tbarItems = [
                 {
                     xtype: 'textfield',
                     itemId: 'search',
@@ -184,6 +184,21 @@
                     tooltip: gettext('Refresh now'),
                     handler: () => me.schedule(0),
                 },
+            ];
+
+            // Heading above the toolbar, then the toolbar itself.
+            me.dockedItems = [
+                {
+                    xtype: 'component',
+                    dock: 'top',
+                    padding: '8 10 6 10',
+                    style: 'border-bottom: 1px solid #e0e0e0',
+                    html:
+                        `<span style="font-weight:600">${gettext('All Interfaces')}</span>` +
+                        `<span style="color:#555"> &mdash; ${gettext('Every guest NIC, container/pod interface and SDN allocation across the datacenter.')}</span>` +
+                        `<span class="faded" style="float:right">pve-ip-view ${VERSION}</span>`,
+                },
+                { xtype: 'toolbar', dock: 'top', items: tbarItems },
             ];
 
             const enc = (v) => Ext.htmlEncode(v ?? '');
@@ -802,7 +817,7 @@
                 });
                 const entry = {
                     xtype: 'pveIpAddressView',
-                    title: gettext('IP Addresses'),
+                    title: gettext('All Interfaces'),
                     iconCls: 'fa fa-map-marker',
                     itemId: ITEM_ID,
                 };

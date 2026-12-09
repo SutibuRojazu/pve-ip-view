@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1
+
+- Renamed the menu entry from **IP Addresses** to **All Interfaces**, since
+  the view also shows MACs, bridges/VNets and container/pod interfaces.
+- Added a heading at the top of the view describing what it covers, plus the
+  installed version.
+
 ## 1.1.0
 
 - One row per guest network interface, with separate **IPv4**, **IPv6** and

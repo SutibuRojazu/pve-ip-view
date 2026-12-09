@@ -1,5 +1,5 @@
 #!/bin/bash
-# pve-ip-view installer: adds Datacenter -> IP Addresses to the Proxmox VE web UI.
+# pve-ip-view installer: adds Datacenter -> All Interfaces to the Proxmox VE web UI.
 # Run as root on EVERY node in the cluster (each node serves its own web UI).
 #   ./install.sh              install / update
 #   ./install.sh --check      report which guests can be shown (guest agent status)
@@ -86,4 +86,4 @@ EOF
 
 systemctl restart pveproxy
 echo "pve-ip-view installed (version ${VER})."
-echo "Hard-refresh the browser (Ctrl/Cmd+Shift+R), then open Datacenter -> IP Addresses."
+echo "Hard-refresh the browser (Ctrl/Cmd+Shift+R), then open Datacenter -> All Interfaces."

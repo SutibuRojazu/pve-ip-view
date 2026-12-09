@@ -1,11 +1,13 @@
 # pve-ip-view
 
-A live **IP Addresses** view for the Proxmox VE web interface. It adds
-**Datacenter → IP Addresses**, a table of every guest's IP addresses that
-updates on its own as VMs and containers start, stop or change address. It
+A live **All Interfaces** view for the Proxmox VE web interface. It adds
+**Datacenter → All Interfaces**, a table of every guest network interface
+across the datacenter (its IPv4/IPv6 addresses, container and pod addresses,
+MAC and bridge/VNet) that updates on its own as VMs and containers start,
+stop or change address. It
 also merges in allocations from Proxmox's built-in SDN IPAM.
 
-![IP Addresses view](docs/screenshot.png)
+![All Interfaces view](docs/screenshot.png)
 
 *Screenshot uses sample data, including SDN IPAM records: a gateway, a reservation, an IPAM/guest mismatch (orange) and a duplicate IP (red).*
 
@@ -163,7 +165,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.0
+VER=1.1.1
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
@@ -175,7 +177,7 @@ If you've installed `git` (`apt install git`), cloning works too:
 git clone https://github.com/SutibuRojazu/pve-ip-view.git && cd pve-ip-view && ./install.sh
 ```
 
-Then hard-refresh the browser and open **Datacenter → IP Addresses** (just
+Then hard-refresh the browser and open **Datacenter → All Interfaces** (just
 below *SDN*).
 
 The installer:
@@ -227,7 +229,7 @@ restarts `pveproxy`.
 
 | Symptom | Cause / fix |
 | --- | --- |
-| No *IP Addresses* entry under Datacenter | Hard-refresh the browser. Make sure the add-on is installed on the node whose address you browse to. Check with `grep pve-ip-view /usr/share/pve-manager/index.html.tpl`. |
+| No *All Interfaces* entry under Datacenter | Hard-refresh the browser. Make sure the add-on is installed on the node whose address you browse to. Check with `grep pve-ip-view /usr/share/pve-manager/index.html.tpl`. |
 | Entry disappeared after an update | The apt hook should restore it. If it didn't, run `/usr/local/share/pve-ip-view/install.sh` and hard-refresh. |
 | *No guest agent configured* | Enable the agent in the VM's options, then stop and start the VM. |
 | *Guest agent not running* | Install and start `qemu-guest-agent` inside the VM. Test from the host with `qm guest cmd <vmid> ping`. |
