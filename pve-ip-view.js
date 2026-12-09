@@ -2,7 +2,7 @@
  * pve-ip-view: live "All Interfaces" panel for the Proxmox VE web UI.
  *
  * Adds Datacenter -> All Interfaces: one row per guest network interface, with
- * IPv4, IPv6 and container-runtime (docker/k8s/veth) addresses in separate
+ * IPv4, IPv6 and container-runtime (Docker/K8s/vEth) addresses in separate
  * columns, refreshed on a timer.
  *
  * Sources:
@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.5';
+    const VERSION = '1.1.6';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -169,7 +169,7 @@
                     },
                 },
                 toggle('showIPv6', gettext('Show IPv6'), (v) => me.down('#colIPv6').setHidden(!v)),
-                toggle('showVirtual', gettext('Show docker/k8s/veth'), (v) => me.down('#colVirt').setHidden(!v)),
+                toggle('showVirtual', gettext('Show Docker/K8s/vEth'), (v) => me.down('#colVirt').setHidden(!v)),
                 toggle('showNode', gettext('Show Node'), (v) => me.down('#colNode').setHidden(!v)),
                 toggle('showLinkLocal', gettext('Show Link-Local')),
                 toggle('showStopped', gettext('Show Stopped')),
@@ -302,7 +302,7 @@
                     renderer: addrCell('ipv6'),
                 },
                 {
-                    header: 'docker/k8s/veth',
+                    header: 'Docker/K8s/vEth',
                     itemId: 'colVirt',
                     dataIndex: 'virt',
                     width: 230,

@@ -23,12 +23,12 @@ against what guests actually report.
 ## Features
 
 - **One row per guest network interface**, with separate **IPv4**, **IPv6** and
-  **docker/k8s/veth** address columns. An interface with several addresses
+  **Docker/K8s/vEth** address columns. An interface with several addresses
   lists them all in the same cell. Columns: ID, Name, IPv4, IPv6,
-  docker/k8s/veth, Node, Type, Interface, MAC, Bridge/VNet, Source.
+  Docker/K8s/vEth, Node, Type, Interface, MAC, Bridge/VNet, Source.
 - Toolbar toggles, all **off by default** so the view starts uncluttered:
   - **Show IPv6** shows the IPv6 column.
-  - **Show docker/k8s/veth** shows the column of container-runtime and pod
+  - **Show Docker/K8s/vEth** shows the column of container-runtime and pod
     addresses (docker, veth, cni, flannel, calico, cilium, kube-*
     interfaces). Off by default so Kubernetes nodes don't bury their real
     addresses.
@@ -170,7 +170,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.5
+VER=1.1.6
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
@@ -239,7 +239,7 @@ restarts `pveproxy`.
 | *No guest agent configured* | Enable the agent in the VM's options, then stop and start the VM. |
 | *Guest agent not running* | Install and start `qemu-guest-agent` inside the VM. Test from the host with `qm guest cmd <vmid> ping`. |
 | *No permission for guest agent* | Grant `VM.GuestAgent.Audit` (PVE 9) or `VM.Monitor` (PVE 8). |
-| A Kubernetes/Docker host shows few addresses | Working as intended: pod and bridge addresses are in the hidden *docker/k8s/veth* column. Tick *Show docker/k8s/veth* to show it. |
+| A Kubernetes/Docker host shows few addresses | Working as intended: pod and bridge addresses are in the hidden *Docker/K8s/vEth* column. Tick *Show Docker/K8s/vEth* to show it. |
 | No IPv6 addresses | The IPv6 column is hidden by default. Tick *Show IPv6*. |
 | Orange address with a warning icon | SDN IPAM allocated that address to this NIC, but the guest reports a different one. Usually a static IP configured inside the guest; either switch the guest to DHCP or correct the IPAM entry. |
 | Orange icon next to a guest's name, on a row with no interface | Stale SDN IPAM entry: the guest no longer has a NIC with the recorded MAC (NIC removed or MAC changed). Delete the entry in *SDN → IPAM*. |
@@ -267,7 +267,7 @@ restarts `pveproxy`.
   allocation; it simply shows the allocated address.
 - **Container-runtime interfaces are detected by name** (docker, veth, cni,
   flannel, cali, cilium, kube-*, etc.). An unusual name lands in its own row
-  instead of the docker/k8s/veth column. Those addresses are also excluded
+  instead of the Docker/K8s/vEth column. Those addresses are also excluded
   from duplicate detection, since pod ranges overlap by design.
 - **Polling is client-side**: each open browser tab makes its own requests
   (about one per running guest per refresh, at most 8 in parallel, plus one

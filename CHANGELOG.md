@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.6
+
+- Renamed the **docker/k8s/veth** column and its checkbox to
+  **Docker/K8s/vEth**.
+
 ## 1.1.5
 
 - All toolbar toggles now read **Show …** (Show IPv6, Show docker/k8s/veth,
