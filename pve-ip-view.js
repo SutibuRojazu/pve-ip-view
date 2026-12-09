@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.1';
+    const VERSION = '1.1.2';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -104,6 +104,7 @@
                 interval: 5,
                 hideIPv6: true,
                 hideVirtual: true,
+                hideNode: true,
                 showLinkLocal: false,
                 showStopped: false,
             };
@@ -156,6 +157,7 @@
                 },
                 toggle('hideIPv6', gettext('Hide IPv6'), (v) => me.down('#colIPv6').setHidden(v)),
                 toggle('hideVirtual', gettext('Hide docker/k8s/veth'), (v) => me.down('#colVirt').setHidden(v)),
+                toggle('hideNode', gettext('Hide Node'), (v) => me.down('#colNode').setHidden(v)),
                 toggle('showLinkLocal', gettext('Link-local')),
                 toggle('showStopped', gettext('Show stopped')),
                 '->',
@@ -189,14 +191,19 @@
             // Heading above the toolbar, then the toolbar itself.
             me.dockedItems = [
                 {
-                    xtype: 'component',
+                    // A toolbar so the active theme (light or dark) styles it.
+                    xtype: 'toolbar',
                     dock: 'top',
-                    padding: '8 10 6 10',
-                    style: 'border-bottom: 1px solid #e0e0e0',
-                    html:
-                        `<span style="font-weight:600">${gettext('All Interfaces')}</span>` +
-                        `<span style="color:#555"> &mdash; ${gettext('Every guest NIC, container/pod interface and SDN allocation across the datacenter.')}</span>` +
-                        `<span class="faded" style="float:right">pve-ip-view ${VERSION}</span>`,
+                    items: [
+                        {
+                            xtype: 'tbtext',
+                            html:
+                                `<b>${gettext('All Interfaces')}</b>` +
+                                `<span style="opacity:0.75"> &mdash; ${gettext('Every guest NIC, container/pod interface and SDN allocation across the datacenter.')}</span>`,
+                        },
+                        '->',
+                        { xtype: 'tbtext', html: `<span style="opacity:0.6">pve-ip-view ${VERSION}</span>` },
+                    ],
                 },
                 { xtype: 'toolbar', dock: 'top', items: tbarItems },
             ];
@@ -206,13 +213,13 @@
                 const shown = me.visibleAddrs(list);
                 if (!shown.length) {
                     if (field === 'ipv4' && rec.get('note')) {
-                        return `<span class="faded">${enc(rec.get('note'))}</span>`;
+                        return `<span style="opacity:0.6">${enc(rec.get('note'))}</span>`;
                     }
                     return '';
                 }
                 const tips = [];
                 const html = shown.map((a) => {
-                    const label = field === 'virt' ? `${enc(a.cidr)} <span class="faded">(${enc(a.iface)})</span>` : enc(a.cidr);
+                    const label = field === 'virt' ? `${enc(a.cidr)} <span style="opacity:0.6">(${enc(a.iface)})</span>` : enc(a.cidr);
                     if (a.dup) {
                         tips.push(`${a.ip}: ${gettext('used by more than one guest')}`);
                         return `<span style="color:#c0392b;font-weight:bold"><i class="fa fa-exclamation-triangle"></i> ${label}</span>`;
@@ -266,25 +273,6 @@
                     },
                 },
                 {
-                    header: gettext('Type'),
-                    dataIndex: 'type',
-                    width: 70,
-                    renderer: (v) => {
-                        switch (v) {
-                            case 'lxc':
-                                return '<i class="fa fa-cube"></i> CT';
-                            case 'qemu':
-                                return '<i class="fa fa-desktop"></i> VM';
-                            case 'gateway':
-                                return '<i class="fa fa-road"></i> GW';
-                            default:
-                                return '<i class="fa fa-bookmark-o"></i> IPAM';
-                        }
-                    },
-                },
-                { header: gettext('Node'), dataIndex: 'node', width: 90, renderer: enc },
-                { header: gettext('Interface'), dataIndex: 'iface', width: 95, renderer: enc },
-                {
                     header: 'IPv4',
                     dataIndex: 'ipv4',
                     width: 200,
@@ -312,6 +300,33 @@
                     renderer: addrCell('virt'),
                 },
                 {
+                    header: gettext('Node'),
+                    itemId: 'colNode',
+                    dataIndex: 'node',
+                    width: 90,
+                    hidden: me.settings.hideNode,
+                    hideable: false,
+                    renderer: enc,
+                },
+                {
+                    header: gettext('Type'),
+                    dataIndex: 'type',
+                    width: 70,
+                    renderer: (v) => {
+                        switch (v) {
+                            case 'lxc':
+                                return '<i class="fa fa-cube"></i> CT';
+                            case 'qemu':
+                                return '<i class="fa fa-desktop"></i> VM';
+                            case 'gateway':
+                                return '<i class="fa fa-road"></i> GW';
+                            default:
+                                return '<i class="fa fa-bookmark-o"></i> IPAM';
+                        }
+                    },
+                },
+                { header: gettext('Interface'), dataIndex: 'iface', width: 95, renderer: enc },
+                {
                     header: 'MAC',
                     dataIndex: 'mac',
                     width: 160,
@@ -322,7 +337,7 @@
                     dataIndex: 'bridge',
                     width: 140,
                     renderer: (v, _m, rec) =>
-                        enc(v) + (rec.get('vlan') ? ` <span class="faded">(VLAN ${enc(rec.get('vlan'))})</span>` : ''),
+                        enc(v) + (rec.get('vlan') ? ` <span style="opacity:0.6">(VLAN ${enc(rec.get('vlan'))})</span>` : ''),
                 },
                 {
                     header: gettext('Source'),
@@ -790,7 +805,7 @@
                     const addrs = [...(rec.get('ipv4') || []), ...(s.hideIPv6 ? [] : rec.get('ipv6') || []), ...(s.hideVirtual ? [] : rec.get('virt') || [])];
                     return (
                         addrs.some((a) => a.cidr.toLowerCase().includes(q)) ||
-                        ['vmid', 'name', 'node', 'mac', 'iface', 'bridge', 'note', 'sources'].some((f) =>
+                        ['vmid', 'name', ...(s.hideNode ? [] : ['node']), 'mac', 'iface', 'bridge', 'note', 'sources'].some((f) =>
                             String(rec.get(f) ?? '').toLowerCase().includes(q),
                         )
                     );

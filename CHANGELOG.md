@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.2
+
+- Heading and dimmed text (notes, VLAN tags, interface labels) are now
+  readable in the Proxmox dark theme; they no longer use fixed grey colours.
+- Columns reordered: ID, Name, IPv4, IPv6, docker/k8s/veth, Node, Type,
+  Interface, MAC, Bridge/VNet, Source.
+- New **Hide Node** toggle, on by default. A hidden Node column is left out
+  of the search.
+
 ## 1.1.1
 
 - Renamed the menu entry from **IP Addresses** to **All Interfaces**, since

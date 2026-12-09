@@ -24,12 +24,15 @@ against what guests actually report.
 
 - **One row per guest network interface**, with separate **IPv4**, **IPv6** and
   **docker/k8s/veth** address columns. An interface with several addresses
-  lists them all in the same cell.
+  lists them all in the same cell. Columns: ID, Name, IPv4, IPv6,
+  docker/k8s/veth, Node, Type, Interface, MAC, Bridge/VNet, Source.
 - **Hide IPv6** (on by default) hides the IPv6 column.
 - **Hide docker/k8s/veth** (on by default) hides the column of
   container-runtime and pod addresses (docker, veth, cni, flannel, calico,
   cilium, kube-* interfaces), so Kubernetes nodes don't bury their real
   addresses.
+- **Hide Node** (on by default) hides the Node column, which matters less on
+  single-node setups.
 - **Link-local** shows `fe80::` / `169.254.x.x` addresses (off by default).
 - **Show stopped** includes stopped guests, with any statically configured
   container addresses and SDN IPAM reservations.
@@ -52,6 +55,7 @@ against what guests actually report.
 - Guests that can't report an address say why: *No guest agent configured*,
   *Guest agent not running*, or *No permission for guest agent*.
 - Double-click a guest row to jump to that guest.
+- Works with both the light and dark Proxmox themes.
 - Settings are remembered in your browser.
 
 ## How it works
@@ -165,7 +169,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.1
+VER=1.1.2
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
