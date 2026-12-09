@@ -17,7 +17,7 @@
  */
 (function () {
     const ITEM_ID = 'ipaddresses';
-    const VERSION = '1.1.4';
+    const VERSION = '1.1.5';
     const VIRTUAL_IFACE_RE =
         /^(docker|br-|veth|cali|flannel|cni|vxlan|tunl|kube|cilium|lxc|virbr|vnet|tap|tun|weave|genev|nodelocaldns|antrea|ovs-|dummy)/;
     const CONFIG_TTL_MS = 60000;
@@ -102,27 +102,30 @@
             const me = this;
             me.settings = {
                 interval: 5,
-                hideIPv6: true,
-                hideVirtual: true,
-                hideNode: true,
-                hideLinkLocal: true,
-                hideStopped: true,
+                showIPv6: false,
+                showVirtual: false,
+                showNode: false,
+                showLinkLocal: false,
+                showStopped: false,
             };
             me.configCache = {}; // `${node}/${type}/${vmid}` -> { at, data }
             me.lastStatus = {}; // `${type}/${vmid}` -> status, to refresh config on transitions
 
             try {
                 const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-                // Pre-1.1.4 settings used "show" toggles; convert them.
-                if ('showLinkLocal' in saved) {
-                    saved.hideLinkLocal = saved.hideLinkLocal ?? !saved.showLinkLocal;
-                    delete saved.showLinkLocal;
-                }
-                if ('showStopped' in saved) {
-                    saved.hideStopped = saved.hideStopped ?? !saved.showStopped;
-                    delete saved.showStopped;
+                // 1.1.0-1.1.4 saved "hide" toggles; convert them to "show".
+                let migrated = false;
+                for (const k of ['IPv6', 'Virtual', 'Node', 'LinkLocal', 'Stopped']) {
+                    if (`hide${k}` in saved) {
+                        saved[`show${k}`] = !saved[`hide${k}`];
+                        delete saved[`hide${k}`];
+                        migrated = true;
+                    }
                 }
                 Object.assign(me.settings, saved);
+                if (migrated) {
+                    me.saveSettings();
+                }
             } catch (_e) {
                 // storage unavailable: keep defaults
             }
@@ -165,11 +168,11 @@
                         change: { fn: () => me.applyFilter(), buffer: 200 },
                     },
                 },
-                toggle('hideIPv6', gettext('Hide IPv6'), (v) => me.down('#colIPv6').setHidden(v)),
-                toggle('hideVirtual', gettext('Hide docker/k8s/veth'), (v) => me.down('#colVirt').setHidden(v)),
-                toggle('hideNode', gettext('Hide Node'), (v) => me.down('#colNode').setHidden(v)),
-                toggle('hideLinkLocal', gettext('Hide Link-Local')),
-                toggle('hideStopped', gettext('Hide Stopped')),
+                toggle('showIPv6', gettext('Show IPv6'), (v) => me.down('#colIPv6').setHidden(!v)),
+                toggle('showVirtual', gettext('Show docker/k8s/veth'), (v) => me.down('#colVirt').setHidden(!v)),
+                toggle('showNode', gettext('Show Node'), (v) => me.down('#colNode').setHidden(!v)),
+                toggle('showLinkLocal', gettext('Show Link-Local')),
+                toggle('showStopped', gettext('Show Stopped')),
                 '->',
                 { xtype: 'tbtext', itemId: 'summary', text: '' },
                 '-',
@@ -293,7 +296,7 @@
                     itemId: 'colIPv6',
                     dataIndex: 'ipv6',
                     width: 280,
-                    hidden: me.settings.hideIPv6,
+                    hidden: !me.settings.showIPv6,
                     hideable: false,
                     sorter: addrSorter('sort6'),
                     renderer: addrCell('ipv6'),
@@ -303,7 +306,7 @@
                     itemId: 'colVirt',
                     dataIndex: 'virt',
                     width: 230,
-                    hidden: me.settings.hideVirtual,
+                    hidden: !me.settings.showVirtual,
                     hideable: false,
                     sortable: false,
                     renderer: addrCell('virt'),
@@ -313,7 +316,7 @@
                     itemId: 'colNode',
                     dataIndex: 'node',
                     width: 90,
-                    hidden: me.settings.hideNode,
+                    hidden: !me.settings.showNode,
                     hideable: false,
                     renderer: enc,
                 },
@@ -388,7 +391,7 @@
         // Addresses of a cell after the link-local filter.
         visibleAddrs: function (list) {
             const s = this.settings;
-            return (list || []).filter((a) => !s.hideLinkLocal || !isLinkLocal(a.ip));
+            return (list || []).filter((a) => s.showLinkLocal || !isLinkLocal(a.ip));
         },
 
         schedule: function (delayMs) {
@@ -738,7 +741,7 @@
         applyRows: function () {
             const me = this;
             const s = me.settings;
-            const rows = me.allRows.filter((r) => !s.hideStopped || r.kind !== 'guest' || r.status === 'running');
+            const rows = me.allRows.filter((r) => s.showStopped || r.kind !== 'guest' || r.status === 'running');
 
             // Duplicate detection: same address on more than one guest/gateway.
             // Container-runtime addresses are excluded (pod ranges overlap by design).
@@ -789,7 +792,7 @@
             const dups = Object.values(owners).filter((o) => o.size > 1).length;
             const warns = rows.filter((r) => r.warn).length;
             let text = `${running} running &middot; ${count('ipv4')} IPv4`;
-            if (!s.hideIPv6) {
+            if (s.showIPv6) {
                 text += ` &middot; ${count('ipv6')} IPv6`;
             }
             if (dups) {
@@ -812,10 +815,10 @@
             store.clearFilter(!!q);
             if (q) {
                 store.filterBy((rec) => {
-                    const addrs = [...(rec.get('ipv4') || []), ...(s.hideIPv6 ? [] : rec.get('ipv6') || []), ...(s.hideVirtual ? [] : rec.get('virt') || [])];
+                    const addrs = [...(rec.get('ipv4') || []), ...(s.showIPv6 ? rec.get('ipv6') || [] : []), ...(s.showVirtual ? rec.get('virt') || [] : [])];
                     return (
                         addrs.some((a) => a.cidr.toLowerCase().includes(q)) ||
-                        ['vmid', 'name', ...(s.hideNode ? [] : ['node']), 'mac', 'iface', 'bridge', 'note', 'sources'].some((f) =>
+                        ['vmid', 'name', ...(s.showNode ? ['node'] : []), 'mac', 'iface', 'bridge', 'note', 'sources'].some((f) =>
                             String(rec.get(f) ?? '').toLowerCase().includes(q),
                         )
                     );

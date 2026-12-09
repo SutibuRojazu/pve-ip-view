@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.5
+
+- All toolbar toggles now read **Show …** (Show IPv6, Show docker/k8s/veth,
+  Show Node, Show Link-Local, Show Stopped) and are unticked by default. What
+  the view shows by default is unchanged. Saved choices from earlier versions
+  are converted automatically.
+
 ## 1.1.4
 
 - For consistency with the other toggles, **Link-local** is now **Hide

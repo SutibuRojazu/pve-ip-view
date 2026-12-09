@@ -26,18 +26,17 @@ against what guests actually report.
   **docker/k8s/veth** address columns. An interface with several addresses
   lists them all in the same cell. Columns: ID, Name, IPv4, IPv6,
   docker/k8s/veth, Node, Type, Interface, MAC, Bridge/VNet, Source.
-- **Hide IPv6** (on by default) hides the IPv6 column.
-- **Hide docker/k8s/veth** (on by default) hides the column of
-  container-runtime and pod addresses (docker, veth, cni, flannel, calico,
-  cilium, kube-* interfaces), so Kubernetes nodes don't bury their real
-  addresses.
-- **Hide Node** (on by default) hides the Node column, which matters less on
-  single-node setups.
-- **Hide Link-Local** (on by default) hides `fe80::` / `169.254.x.x`
-  addresses.
-- **Hide Stopped** (on by default) hides stopped guests. Untick it to list
-  them, with any statically configured container addresses and SDN IPAM
-  reservations.
+- Toolbar toggles, all **off by default** so the view starts uncluttered:
+  - **Show IPv6** shows the IPv6 column.
+  - **Show docker/k8s/veth** shows the column of container-runtime and pod
+    addresses (docker, veth, cni, flannel, calico, cilium, kube-*
+    interfaces). Off by default so Kubernetes nodes don't bury their real
+    addresses.
+  - **Show Node** shows the Node column, which matters less on single-node
+    setups.
+  - **Show Link-Local** shows `fe80::` / `169.254.x.x` addresses.
+  - **Show Stopped** lists stopped guests, with any statically configured
+    container addresses and SDN IPAM reservations.
 - Auto-refresh every 3, 5, 10, 30 or 60 seconds, or off. A manual refresh
   button is also available. Polling pauses while the view isn't on screen.
 - Flags **duplicate IPs** (the same address on more than one running guest or
@@ -171,7 +170,7 @@ On each Proxmox node, as root. Proxmox VE doesn't ship `git`, so download the
 release archive with `curl` (included on every node):
 
 ```bash
-VER=1.1.4
+VER=1.1.5
 mkdir -p /root/pve-ip-view && cd /root/pve-ip-view
 curl -fsSL "https://github.com/SutibuRojazu/pve-ip-view/archive/refs/tags/v${VER}.tar.gz" | tar xz --strip-components=1
 ./install.sh
@@ -240,8 +239,8 @@ restarts `pveproxy`.
 | *No guest agent configured* | Enable the agent in the VM's options, then stop and start the VM. |
 | *Guest agent not running* | Install and start `qemu-guest-agent` inside the VM. Test from the host with `qm guest cmd <vmid> ping`. |
 | *No permission for guest agent* | Grant `VM.GuestAgent.Audit` (PVE 9) or `VM.Monitor` (PVE 8). |
-| A Kubernetes/Docker host shows few addresses | Working as intended: pod and bridge addresses are in the hidden *docker/k8s/veth* column. Untick *Hide docker/k8s/veth* to show it. |
-| No IPv6 addresses | The IPv6 column is hidden by default. Untick *Hide IPv6*. |
+| A Kubernetes/Docker host shows few addresses | Working as intended: pod and bridge addresses are in the hidden *docker/k8s/veth* column. Tick *Show docker/k8s/veth* to show it. |
+| No IPv6 addresses | The IPv6 column is hidden by default. Tick *Show IPv6*. |
 | Orange address with a warning icon | SDN IPAM allocated that address to this NIC, but the guest reports a different one. Usually a static IP configured inside the guest; either switch the guest to DHCP or correct the IPAM entry. |
 | Orange icon next to a guest's name, on a row with no interface | Stale SDN IPAM entry: the guest no longer has a NIC with the recorded MAC (NIC removed or MAC changed). Delete the entry in *SDN → IPAM*. |
 | *IPAM* row with a warning | IPAM entry for a VMID that no longer exists. Delete it in *SDN → IPAM*. |
